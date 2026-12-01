@@ -36,17 +36,17 @@ export function planPupil(run, pupil, settings) {
 }
 
 /** Lay out, check and render one booklet. Throws if the page-reference check fails. */
-export async function buildPdf(run, plan, settings, fonts, sources, extra = {}) {
+export async function buildPdf(display, plan, settings, fonts, sources, extra = {}) {
   const layout = layoutBooklet(plan.booklet);
   const errors = checkLayout(layout, plan.booklet);
   if (errors.length) throw new Error('Page-reference check failed:\n' + errors.join('\n'));
   const info = {
-    display: run.pack.meta.display_name,
+    display,
     prelimName: settings.prelimName,
     pupilLine: settings.nameDisplay === 'name' && plan.pupil ? plan.pupil.name : null,
     setLabel: `Set ${settings.set}`,
     extension: plan.diagnosis?.extension || false,
-    date: extra.date || new Date(),
+    date: extra.date ? new Date(extra.date) : new Date(),
     crest: extra.crest || null,
   };
   const bytes = await renderBooklet(layout, plan.booklet, info, fonts, sources);

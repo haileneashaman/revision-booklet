@@ -41,3 +41,5 @@ th { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.03em; colo
 .ka { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #e8eef5; font-size: 0.85rem; }
 .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #efe7f7; font-size: 0.85rem; }
 td button { white-space: nowrap; padding: 4px 10px; font-size: 0.88rem; }
+.progress { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 10px; }
+.progress progress { width: 260px; height: 14px; }

@@ -23,7 +23,7 @@ async function main() {
   for (const p of pupils) {
     const t0 = Date.now();
     const plan = planPupil(run, p, settings);
-    const { bytes, layout } = await buildPdf(run, plan, settings, FONTS, sources, { date: new Date(2026, 11, 1) });
+    const { bytes, layout } = await buildPdf(pack.meta.display_name, plan, settings, FONTS, sources, { date: new Date(2026, 11, 1) });
     const f = path.join(out, p.email.split('@')[0] + '.pdf');
     fs.writeFileSync(f, bytes);
     console.log(`${p.name}: ${plan.diagnosis.extension ? 'Extension ' : ''}${plan.diagnosis.targets.join(', ')}; ` +

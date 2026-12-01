@@ -72,9 +72,27 @@ test('page-reference check passes for every class pupil, sets 1-6, 5 and All key
   }
 });
 
+test('class run: one PDF per pupil in the ZIP, unique names', opts, async () => {
+  const JSZip = (await import('jszip')).default;
+  const { runClass, papersNeeded } = await import('../src/core/classrun.js');
+  const plans = golden.pupils.map((p) => planPupil(run, p, DEFAULT_SETTINGS));
+  plans.push({ ...plans[0], pupil: { ...plans[0].pupil, email: 'other@pupils.example' } });   // same name twice
+  const papers = {};
+  for (const f of papersNeeded(plans)) papers[f] = await run.pack.paper(f);
+  let last = null;
+  const res = await runClass({ display: 'National 5 Biology', plans, settings: DEFAULT_SETTINGS, fonts: FONTS, papers,
+    crest: null, date: Date.UTC(2026, 11, 1) }, (d, t) => { last = [d, t]; });
+  assert.equal(res.made, 6);
+  assert.deepEqual(res.failures, []);
+  assert.deepEqual(last, [6, 6]);
+  const names = Object.keys((await JSZip.loadAsync(res.zip)).files).sort();
+  assert.deepEqual(names, ['Golden Allfull (golden01) - Set 1.pdf', 'Golden Allfull (other) - Set 1.pdf',
+    'Golden Allzero - Set 1.pdf', 'Golden Borderline - Set 1.pdf', 'Golden Missing - Set 1.pdf', 'Golden Weak-MO2-CB4 - Set 1.pdf']);
+});
+
 test('renders a booklet PDF', opts, async () => {
   const plan = planPupil(run, pupil('golden03'), DEFAULT_SETTINGS);
-  const { bytes, layout } = await buildPdf(run, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
+  const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
   assert.ok(bytes.length > 100000);
   assert.equal(layout.total, 20);
 });

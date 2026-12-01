@@ -51,15 +51,24 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     return s + '…';
   };
 
+  // Embed every source page this booklet needs, one call per paper, so pages from the
+  // same paper share their fonts and images (about half the size of embedding one by one).
   const embedded = new Map();
-  async function embedded_page(file, n) {
-    const k = `${file}#${n}`;
-    if (!embedded.has(k)) {
-      const src = await sources.doc(file);
-      embedded.set(k, doc.embedPage(src.getPage(n - 1)).then((e) => ({ e, h: src.getPage(n - 1).getHeight() })));
+  {
+    const need = new Map();
+    for (const pg of layout.pages) for (const op of pg.ops) {
+      if (op.t !== 'region') continue;
+      if (!need.has(op.r.file)) need.set(op.r.file, new Set());
+      need.get(op.r.file).add(op.r.page);
     }
-    return embedded.get(k);
+    for (const [file, set] of need) {
+      const src = await sources.doc(file);
+      const nums = [...set].sort((a, b) => a - b);
+      const embs = await doc.embedPages(nums.map((n) => src.getPage(n - 1)));
+      nums.forEach((n, i) => embedded.set(`${file}#${n}`, { e: embs[i], h: src.getPage(n - 1).getHeight() }));
+    }
   }
+  const embedded_page = async (file, n) => embedded.get(`${file}#${n}`);
 
   async function drawRegion(page, op) {
     const { r, s } = op;

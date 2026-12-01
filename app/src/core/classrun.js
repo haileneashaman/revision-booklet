@@ -1,0 +1,61 @@
+// Class run (brief stage 3): build every pupil's booklet and put them in one ZIP.
+// Used inside the Web Worker, and on the main thread if a browser refuses workers.
+import JSZip from 'jszip';
+import { buildPdf } from './booklet.js';
+import { SourceCache } from './render.js';
+
+const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() || 'Pupil';
+
+/** Unique, readable file names: "Name - Set 1.pdf", with the email added when two pupils share a name. */
+export function bookletNames(plans, set) {
+  const count = new Map();
+  for (const p of plans) count.set(p.pupil.name, (count.get(p.pupil.name) || 0) + 1);
+  return plans.map((p) => {
+    const base = count.get(p.pupil.name) > 1 ? `${p.pupil.name} (${p.pupil.email.split('@')[0]})` : p.pupil.name;
+    return `${safe(base)} - Set ${set}.pdf`;
+  });
+}
+
+/** Paper files needed by a set of plans. */
+export function papersNeeded(plans) {
+  const files = new Set();
+  for (const p of plans) for (const s of p.booklet.sections) for (const q of [...s.mcq, ...s.written])
+    for (const r of [...(q.crop.stem || []), ...q.crop.question, ...(q.crop.mi || [])]) if (r.file) files.add(r.file);
+  return [...files];
+}
+
+/**
+ * job: {display, plans, settings, fonts, papers: {file: Uint8Array}, crest, date}
+ * onProgress(done, total, name); isCancelled() -> bool
+ * Returns {zip: Uint8Array|null, made, failures: [{name, error}], cancelled}
+ */
+export async function runClass(job, onProgress = () => {}, isCancelled = () => false) {
+  const sources = new SourceCache(async (f) => {
+    const b = job.papers[f];
+    if (!b) throw new Error(`Paper ${f} was not sent to the builder.`);
+    return b;
+  });
+  const names = bookletNames(job.plans, job.settings.set);
+  const zip = new JSZip();
+  const failures = [];
+  let made = 0;
+  for (let i = 0; i < job.plans.length; i++) {
+    if (isCancelled()) return { zip: null, made, failures, cancelled: true };
+    onProgress(i, job.plans.length, job.plans[i].pupil.name);
+    try {
+      const { bytes } = await buildPdf(job.display, job.plans[i], job.settings, job.fonts, sources,
+        { crest: job.crest, date: job.date });
+      zip.file(names[i], bytes, { binary: true, compression: 'STORE' });
+      made++;
+    } catch (e) {
+      failures.push({ name: job.plans[i].pupil.name, error: e.message || String(e) });
+    }
+    await new Promise((r) => setTimeout(r, 0));              // let progress messages and cancel through
+  }
+  onProgress(job.plans.length, job.plans.length, '');
+  if (failures.length) {
+    zip.file('Booklets not made.txt', failures.map((f) => `${f.name}: ${f.error}`).join('\r\n'));
+  }
+  const out = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+  return { zip: out, made, failures, cancelled: false };
+}

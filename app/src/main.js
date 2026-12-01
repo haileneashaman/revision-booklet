@@ -9,13 +9,15 @@ import { prepareRun, planPupil, buildPdf, DEFAULT_SETTINGS } from './core/bookle
 import { SourceCache } from './core/render.js';
 import { loadFonts } from './ui/fonts.js';
 import * as store from './ui/store.js';
+import ClassWorker from './worker.js?worker&inline';
+import { runClass, papersNeeded } from './core/classrun.js';
 
 const app = document.getElementById('app');
 const S = {
   packs: [], packKey: null, pack: null, run: null, sources: null,
   prelim: null, prelimFile: '', formsBytes: null, formsFile: '', forms: null,
   settings: store.loadSettings({ ...DEFAULT_SETTINGS, lastPack: null }),
-  crest: null, plans: null, busy: '', error: '', note: '',
+  crest: null, plans: null, busy: '', error: '', note: '', cls: null,
 };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -127,12 +129,75 @@ function download(bytes, name, type) {
 
 const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim();
 
+// ---- class run: all booklets in a worker, one ZIP ----
+async function generateAll() {
+  if (!S.plans?.length || S.cls?.running) return;
+  const t0 = performance.now();
+  S.cls = { running: true, done: 0, total: S.plans.length, name: '', result: null, cancel: null };
+  S.error = ''; render();
+  try {
+    const fonts = await loadFonts();
+    const papers = {};
+    for (const f of papersNeeded(S.plans)) papers[f] = await S.pack.paper(f);
+    const job = { display: S.pack.meta.display_name, plans: S.plans, settings: { ...S.settings }, fonts, papers,
+      crest: S.crest, date: Date.now() };
+    const progress = (done, total, name) => { if (S.cls) { S.cls.done = done; S.cls.name = name; renderProgress(); } };
+    let res;
+    let worker = null;
+    try { worker = new ClassWorker(); } catch { worker = null; }       // fall back if workers are blocked
+    if (worker) {
+      res = await new Promise((resolve, reject) => {
+        S.cls.cancel = () => worker.postMessage({ type: 'cancel' });
+        worker.onmessage = (ev) => {
+          const m = ev.data;
+          if (m.type === 'progress') progress(m.done, m.total, m.name);
+          else if (m.type === 'done') resolve(m);
+          else if (m.type === 'error') reject(new Error(m.error));
+        };
+        worker.onerror = (e) => reject(new Error(e.message || 'The background builder stopped.'));
+        worker.postMessage({ type: 'run', job });
+      }).finally(() => worker.terminate());
+    } else {
+      let stop = false;
+      S.cls.cancel = () => { stop = true; };
+      res = await runClass(job, progress, () => stop);
+    }
+    const secs = Math.round((performance.now() - t0) / 1000);
+    if (res.cancelled) { S.cls = null; S.note = 'Class run cancelled. No ZIP was made.'; return render(); }
+    download(res.zip, safeName(`${S.pack.meta.display_name} - Set ${S.settings.set} - booklets.zip`), 'application/zip');
+    S.cls = { running: false, result: { made: res.made, failures: res.failures, secs } };
+  } catch (e) {
+    S.cls = null; return fail(e);
+  }
+  render();
+}
+
+function renderProgress() {
+  const el = document.getElementById('classprogress');
+  if (!el || !S.cls) return render();
+  el.querySelector('progress').value = S.cls.done;
+  el.querySelector('.label').textContent = S.cls.name ? `Making booklet ${S.cls.done + 1} of ${S.cls.total}: ${S.cls.name}` : 'Putting the ZIP together…';
+}
+
+function classView() {
+  const c = S.cls;
+  if (c?.running) {
+    return `<div id="classprogress" class="progress" role="status"><progress max="${c.total}" value="${c.done}"></progress>
+      <span class="label">Preparing…</span> <button class="quiet" data-act="cancelall">Cancel</button></div>`;
+  }
+  const r = c?.result;
+  const res = r ? `<p class="${r.failures.length ? 'warn' : 'ok'}">Made ${r.made} booklet${r.made === 1 ? '' : 's'} in ${r.secs} s. The ZIP is in your Downloads folder.${
+    r.failures.length ? ` ${r.failures.length} could not be made: ${esc(r.failures.map((f) => `${f.name} (${f.error})`).join('; '))}` : ''}</p>` : '';
+  return `<div class="row"><button data-act="genall" ${S.busy ? 'disabled' : ''}>Download all ${S.plans.length} booklets (ZIP)</button>
+    <span class="muted small">The ZIP and its booklets contain pupil names: keep them in your school Microsoft 365 account.</span></div>${res}`;
+}
+
 async function generate(i) {
   const plan = S.plans[i];
   setBusy(`Making ${plan.pupil.name}'s booklet…`);
   try {
     const fonts = await loadFonts();
-    const { bytes } = await buildPdf(S.run, plan, S.settings, fonts, S.sources, { crest: S.crest });
+    const { bytes } = await buildPdf(S.pack.meta.display_name, plan, S.settings, fonts, S.sources, { crest: S.crest });
     download(bytes, safeName(`${plan.pupil.name} - ${S.pack.meta.display_name} - Set ${S.settings.set}.pdf`), 'application/pdf');
   } catch (e) { return fail(e); }
   S.busy = ''; render();
@@ -234,10 +299,11 @@ function stepPreview() {
       p.pupil.missing.length ? `<span class="muted">${p.pupil.missing.length} missing</span>` : '',
       short.length ? `<span class="warn">Pool short: ${esc(short.join(', '))}</span>` : ''].filter(Boolean).join(' ');
     return `<tr><td>${esc(p.pupil.name)}</td><td>${targets || '<span class="muted">none</span>'}</td><td class="muted">${counts}</td><td>${notes}</td>
-      <td><button data-act="gen" data-i="${i}" ${S.busy ? 'disabled' : ''}>Download booklet</button></td></tr>`;
+      <td><button data-act="gen" data-i="${i}" ${S.busy || S.cls?.running ? 'disabled' : ''}>Download booklet</button></td></tr>`;
   }).join('');
   return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2>
-    <p class="muted small">Questions are shown as multiple-choice + written per key area, in booklet order. A whole-class ZIP and the teacher summary come in later stages.</p>
+    ${classView()}
+    <p class="muted small">Questions are shown as multiple-choice + written per key area, in booklet order. The teacher summary comes in a later stage.</p>
     <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>Target key areas</th><th>Questions</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   </section>`;
 }
@@ -277,6 +343,8 @@ app.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-act]');
   if (!t) return;
   if (t.dataset.act === 'gen') generate(Number(t.dataset.i));
+  else if (t.dataset.act === 'genall') generateAll();
+  else if (t.dataset.act === 'cancelall') S.cls?.cancel?.();
   else if (t.dataset.act === 'removepack') removePack();
   else if (t.dataset.act === 'removecrest') removeCrest();
 });
