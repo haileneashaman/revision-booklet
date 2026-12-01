@@ -12,6 +12,9 @@ export const DEFAULT_SETTINGS = {
   mcqPerKA: 5,
   writtenPerKA: 3,
   set: 1,
+  selectionMode: 'sets',        // 'sets' | 'random'
+  randomCode: '',               // a typed code to regenerate a random booklet
+  extraER: true,                // one extra extended-response question per key area
   nameDisplay: 'name',          // 'name' | 'blank'
   prelimName: '',
 };
@@ -27,12 +30,17 @@ export function prepareRun(pack, prelim) {
   };
 }
 
-/** Targets and selected questions for one pupil (no PDF yet). */
-export function planPupil(run, pupil, settings) {
+/** Targets and selected questions for one pupil (no PDF yet). code: random code in random mode. */
+export function planPupil(run, pupil, settings, code = null) {
   const d = diagnose(pupil, run.prelim, run.pack.meta.key_areas, run.weights, settings);
-  const sel = selectBooklet(run.pack.bank, d.targets, run.pack.current, run.seen, settings);
+  const sel = selectBooklet(run.pack.bank, d.targets, run.pack.current, run.seen, settings, code);
   const sections = sel.map((s) => ({ ...s, name: run.kaName.get(s.ka) || s.ka }));
-  return { pupil, diagnosis: d, booklet: { sections } };
+  return { pupil, diagnosis: d, booklet: { sections }, code: settings.selectionMode === 'random' ? code : null };
+}
+
+/** "Set 2" or "Random selection R-7K4Q": printed on the title page. */
+export function bookletLabel(plan, settings) {
+  return plan.code ? `Random selection ${plan.code}` : `Set ${settings.set}`;
 }
 
 /** Lay out, check and render one booklet. Throws if the page-reference check fails. */
@@ -44,7 +52,7 @@ export async function buildPdf(display, plan, settings, fonts, sources, extra = 
     display,
     prelimName: settings.prelimName,
     pupilLine: settings.nameDisplay === 'name' && plan.pupil ? plan.pupil.name : null,
-    setLabel: `Set ${settings.set}`,
+    setLabel: bookletLabel(plan, settings),
     extension: plan.diagnosis?.extension || false,
     date: extra.date ? new Date(extra.date) : new Date(),
     crest: extra.crest || null,

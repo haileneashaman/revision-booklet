@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { parseForms } from '../src/core/forms.js';
 import { diagnose, kaScores } from '../src/core/diagnose.js';
-import { poolOrder, selectSet } from '../src/core/select.js';
+import { poolOrder, selectSet, selectRandom, parseCode, newCode, coverage } from '../src/core/select.js';
 import { layoutBooklet, refText } from '../src/core/layout.js';
 import { checkLayout } from '../src/core/check.js';
 
@@ -89,6 +89,49 @@ test('Sets: blocks, no repeats, similar pairs kept apart, short pools', () => {
   assert.deepEqual(s2, [2, 5, 6]);
   assert.deepEqual(s3.mcq.map((q) => q.number), [7]);
   assert.equal(s3.shortMcq, true);
+});
+
+test('Extra extended response: after the written quota, never repeated across sets', () => {
+  const w = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => bankQ('2026', 2, n, { skills: n % 3 === 0 ? ['K', 'X'] : ['K'] }));
+  // X questions: Q3 and Q6
+  const s1 = selectSet([], w, 0, 2, 1);
+  assert.deepEqual(s1.written.map((q) => q.number), [1, 2, 3]);
+  assert.equal(s1.extraER, '2026-S2-Q03');
+  const s2 = selectSet([], w, 0, 2, 2);
+  assert.deepEqual(s2.written.map((q) => q.number), [4, 5, 6], 'set 2 gets the next X question');
+  const s3 = selectSet([], w, 0, 2, 3);
+  assert.deepEqual(s3.written.map((q) => q.number), [7, 8]);
+  assert.equal(s3.extraER, null, 'no X question left: none added, quota still met');
+  assert.equal(selectSet([], w, 0, 2, 1, false).written.length, 2, 'can be switched off');
+});
+
+test('Random selection: same code gives the same booklet, pushed group drawn last', () => {
+  const normal = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => bankQ('2026', 1, n));
+  const pushed = [bankQ('2014', 1, 1, { outOfCourse: true })];
+  const g = { normal, pushed };
+  const a = selectRandom(g, 'R-7K4Q', 'CB1', 5, 0).mcq.map((q) => q.id);
+  const b = selectRandom(g, 'R-7K4Q', 'CB1', 5, 0).mcq.map((q) => q.id);
+  const c = selectRandom(g, 'R-7K4R', 'CB1', 5, 0).mcq.map((q) => q.id);
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a, c);
+  assert.ok(!a.includes('2014-S1-Q01'));
+  assert.equal(selectRandom(g, 'R-0000', 'CB1', 11, 0).mcq.at(-1).id, '2014-S1-Q01', 'pushed question only once the rest are used');
+});
+
+test('Random codes: format and forgiving input', () => {
+  assert.match(newCode(), /^R-[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.equal(parseCode('r-7k4q'), 'R-7K4Q');
+  assert.equal(parseCode('7K4O'), 'R-7K40', 'letter O read as zero');
+  assert.equal(parseCode(' R 7KLQ '), 'R-7K1Q', 'letter L read as one');
+  assert.equal(parseCode('R-7K4'), null);
+  assert.equal(parseCode('hello'), null);
+});
+
+test('Coverage: full sets allowed by the pool', () => {
+  const bank = [...[1, 2, 3, 4, 5, 6, 7].map((n) => bankQ('2026', 1, n)),
+    ...[1, 2, 3, 4, 5].map((n) => bankQ('2026', 2, n, { skills: n === 5 ? ['X'] : ['K'] }))];
+  const c = coverage(bank, 'CB1', new Set(['2026']), new Set(), 3, 2);
+  assert.deepEqual(c, { mcq: 7, written: 5, er: 1, sets: 2 });
 });
 
 const region = (h, page = 1) => ({ file: 'f.pdf', page, bbox: [50, 50, 500, 50 + h], masks: [] });

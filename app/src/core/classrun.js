@@ -6,13 +6,13 @@ import { SourceCache } from './render.js';
 
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() || 'Pupil';
 
-/** Unique, readable file names: "Name - Set 1.pdf", with the email added when two pupils share a name. */
+/** Unique, readable file names: "Name - Set 1.pdf" or "Name - R-7K4Q.pdf", with the email added when two pupils share a name. */
 export function bookletNames(plans, set) {
   const count = new Map();
   for (const p of plans) count.set(p.pupil.name, (count.get(p.pupil.name) || 0) + 1);
   return plans.map((p) => {
     const base = count.get(p.pupil.name) > 1 ? `${p.pupil.name} (${p.pupil.email.split('@')[0]})` : p.pupil.name;
-    return `${safe(base)} - Set ${set}.pdf`;
+    return `${safe(base)} - ${p.code || `Set ${set}`}.pdf`;
   });
 }
 

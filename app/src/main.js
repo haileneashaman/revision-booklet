@@ -6,6 +6,7 @@ import { readWorkbook, readPrelim } from './core/workbooks.js';
 import { parseForms } from './core/forms.js';
 import { notAssessable } from './core/diagnose.js';
 import { prepareRun, planPupil, buildPdf, DEFAULT_SETTINGS } from './core/booklet.js';
+import { newCode, parseCode, coverage } from './core/select.js';
 import { SourceCache } from './core/render.js';
 import { loadFonts } from './ui/fonts.js';
 import * as store from './ui/store.js';
@@ -18,6 +19,7 @@ const S = {
   prelim: null, prelimFile: '', formsBytes: null, formsFile: '', forms: null,
   settings: store.loadSettings({ ...DEFAULT_SETTINGS, lastPack: null }),
   crest: null, plans: null, busy: '', error: '', note: '', cls: null,
+  codes: new Map(),               // random code per pupil email, this session only
 };
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -93,11 +95,26 @@ function applyMapping(form) {
   afterData(); render();
 }
 
+function cryptoRandom() {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return a[0] / 4294967296;
+}
+
+function newDraw() { S.codes.clear(); S.settings.randomCode = ''; store.saveSettings(S.settings); afterData(); render(); }
+
 function afterData() {
   S.plans = null;
   if (S.pack && S.prelim) S.run = prepareRun(S.pack, S.prelim.rows);
   if (S.run && S.forms && !S.forms.needsMapping) {
-    S.plans = S.forms.pupils.map((p) => planPupil(S.run, p, S.settings));
+    const typed = parseCode(S.settings.randomCode);
+    const codeFor = (p) => {
+      if (S.settings.selectionMode !== 'random') return null;
+      if (typed) return typed;                       // a typed code regenerates that booklet
+      if (!S.codes.has(p.email)) S.codes.set(p.email, newCode(cryptoRandom));
+      return S.codes.get(p.email);
+    };
+    S.plans = S.forms.pupils.map((p) => planPupil(S.run, p, S.settings, codeFor(p)));
   }
 }
 
@@ -164,7 +181,7 @@ async function generateAll() {
     }
     const secs = Math.round((performance.now() - t0) / 1000);
     if (res.cancelled) { S.cls = null; S.note = 'Class run cancelled. No ZIP was made.'; return render(); }
-    download(res.zip, safeName(`${S.pack.meta.display_name} - Set ${S.settings.set} - booklets.zip`), 'application/zip');
+    download(res.zip, safeName(`${S.pack.meta.display_name} - ${S.settings.selectionMode === 'random' ? 'Random' : `Set ${S.settings.set}`} - booklets.zip`), 'application/zip');
     S.cls = { running: false, result: { made: res.made, failures: res.failures, secs } };
   } catch (e) {
     S.cls = null; return fail(e);
@@ -198,7 +215,7 @@ async function generate(i) {
   try {
     const fonts = await loadFonts();
     const { bytes } = await buildPdf(S.pack.meta.display_name, plan, S.settings, fonts, S.sources, { crest: S.crest });
-    download(bytes, safeName(`${plan.pupil.name} - ${S.pack.meta.display_name} - Set ${S.settings.set}.pdf`), 'application/pdf');
+    download(bytes, safeName(`${plan.pupil.name} - ${S.pack.meta.display_name} - ${plan.code || `Set ${S.settings.set}`}.pdf`), 'application/pdf');
   } catch (e) { return fail(e); }
   S.busy = ''; render();
 }
@@ -277,7 +294,15 @@ function stepSettings() {
       <label class="field">Target when at least this % is lost <input type="number" min="1" max="100" value="${Math.round(s.threshold * 100)}" data-set="threshold"></label>
       <label class="field">Multiple-choice questions per key area <input type="number" min="0" max="30" value="${esc(s.mcqPerKA)}" data-set="mcqPerKA"></label>
       <label class="field">Written questions per key area <input type="number" min="0" max="20" value="${esc(s.writtenPerKA)}" data-set="writtenPerKA"></label>
-      <label class="field">Set number <input type="number" min="1" max="20" value="${esc(s.set)}" data-set="set"></label>
+      <div class="field">Selection
+        <label class="radio"><input type="radio" name="mode" data-set="mode" value="sets" ${s.selectionMode !== 'random' ? 'checked' : ''}> Sets</label>
+        <label class="radio"><input type="radio" name="mode" data-set="mode" value="random" ${s.selectionMode === 'random' ? 'checked' : ''}> Random selection</label></div>
+      ${s.selectionMode === 'random'
+        ? `<label class="field">Random code (optional) <input type="text" placeholder="e.g. R-7K4Q" value="${esc(s.randomCode)}" data-set="randomCode" size="10"></label>
+           <div class="field"><span class="muted small">Leave blank for a new code per pupil. Type the code from a booklet's title page to make that booklet again. The tool keeps no history, so random booklets may repeat questions from earlier booklets.</span>
+           <span class="row"><button class="quiet" data-act="newdraw">New random draw</button></span></div>`
+        : `<label class="field">Set number <input type="number" min="1" max="20" value="${esc(s.set)}" data-set="set"></label>`}
+      <label class="check"><input type="checkbox" data-set="extraER" ${s.extraER !== false ? 'checked' : ''}> Add one extra extended-response question per key area</label>
       <label class="field">Name on the title page <select data-set="nameDisplay">
         <option value="name" ${s.nameDisplay === 'name' ? 'selected' : ''}>Pupil's name</option>
         <option value="blank" ${s.nameDisplay === 'blank' ? 'selected' : ''}>Blank "Name:" line</option></select></label>
@@ -286,6 +311,24 @@ function stepSettings() {
         <span class="row"><label class="button">${S.crest ? 'Change…' : 'Upload…'}<input type="file" accept="image/png,image/jpeg" data-act="crest" hidden></label>
         ${S.crest ? '<button class="quiet" data-act="removecrest">Remove crest</button>' : '<span class="muted">None</span>'}</span></div>
     </div></section>`;
+}
+
+function coverageView() {
+  const s = S.settings;
+  const targeted = new Map();
+  for (const p of S.plans) for (const sec of p.booklet.sections) targeted.set(sec.ka, (targeted.get(sec.ka) || 0) + 1);
+  let short = 0;
+  const rows = S.pack.meta.key_areas.map((k) => {
+    const c = coverage(S.pack.bank, k.code, S.pack.current, S.run.seen, s.mcqPerKA, s.writtenPerKA, s.extraER !== false);
+    const n = targeted.get(k.code) || 0;
+    const warn = n && s.selectionMode !== 'random' && c.sets < s.set;
+    if (warn) short++;
+    return `<tr${n ? '' : ' class="muted"'}><td>${esc(k.code)}</td><td>${esc(k.name)}</td><td>${c.mcq}</td><td>${c.written}</td><td>${c.er}</td>
+      <td>${c.sets}</td><td>${n || ''}</td><td>${warn ? `<span class="warn">Set ${s.set} will be short or empty</span>` : ''}</td></tr>`;
+  }).join('');
+  return `<details class="coverage" ${short ? 'open' : ''}><summary>Question pool coverage${short ? ` <span class="warn">(${short} key area${short === 1 ? '' : 's'} short for set ${s.set})</span>` : ''}</summary>
+    <p class="muted small">Full sets = how many sets of ${s.mcqPerKA} multiple-choice and ${s.writtenPerKA} written questions the pool allows. Extended-response questions (ER) are extra and do not count towards full sets.</p>
+    <div class="tablewrap"><table><thead><tr><th>Code</th><th>Key area</th><th>MCQs</th><th>Written</th><th>ER</th><th>Full sets</th><th>Pupils targeting</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }
 
 function stepPreview() {
@@ -298,13 +341,16 @@ function stepPreview() {
     const notes = [p.diagnosis.extension ? '<span class="tag">Extension</span>' : '',
       p.pupil.missing.length ? `<span class="muted">${p.pupil.missing.length} missing</span>` : '',
       short.length ? `<span class="warn">Pool short: ${esc(short.join(', '))}</span>` : ''].filter(Boolean).join(' ');
-    return `<tr><td>${esc(p.pupil.name)}</td><td>${targets || '<span class="muted">none</span>'}</td><td class="muted">${counts}</td><td>${notes}</td>
+    const er = secs.filter((s) => s.extraER).length;
+    return `<tr><td>${esc(p.pupil.name)}</td><td>${targets || '<span class="muted">none</span>'}</td><td class="muted">${counts}${er ? ` <span title="includes ${er} extra extended response">(+${er} ER)</span>` : ''}</td>
+      <td class="muted">${esc(p.code || `Set ${S.settings.set}`)}</td><td>${notes}</td>
       <td><button data-act="gen" data-i="${i}" ${S.busy || S.cls?.running ? 'disabled' : ''}>Download booklet</button></td></tr>`;
   }).join('');
   return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2>
     ${classView()}
     <p class="muted small">Questions are shown as multiple-choice + written per key area, in booklet order. The teacher summary comes in a later stage.</p>
-    <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>Target key areas</th><th>Questions</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${coverageView()}
+    <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>Target key areas</th><th>Questions</th><th>Set / code</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   </section>`;
 }
 
@@ -336,6 +382,15 @@ app.addEventListener('change', (ev) => {
   else if (set === 'mcqPerKA') onSetting('mcqPerKA', num(t.value, 0, 30, 5));
   else if (set === 'writtenPerKA') onSetting('writtenPerKA', num(t.value, 0, 20, 3));
   else if (set === 'set') onSetting('set', num(t.value, 1, 20, 1));
+  else if (set === 'mode') onSetting('selectionMode', t.value === 'random' ? 'random' : 'sets');
+  else if (set === 'extraER') onSetting('extraER', t.checked);
+  else if (set === 'randomCode') {
+    const v = t.value.trim();
+    const c = parseCode(v);
+    if (v && !c) { S.error = `"${v}" is not a valid code. Codes look like R-7K4Q.`; return render(); }
+    S.error = '';
+    onSetting('randomCode', c || '');
+  }
   else if (set === 'nameDisplay') onSetting('nameDisplay', t.value);
   else if (set === 'prelimName') onSetting('prelimName', t.value.slice(0, 80));
 });
@@ -345,6 +400,7 @@ app.addEventListener('click', (ev) => {
   if (t.dataset.act === 'gen') generate(Number(t.dataset.i));
   else if (t.dataset.act === 'genall') generateAll();
   else if (t.dataset.act === 'cancelall') S.cls?.cancel?.();
+  else if (t.dataset.act === 'newdraw') newDraw();
   else if (t.dataset.act === 'removepack') removePack();
   else if (t.dataset.act === 'removecrest') removeCrest();
 });

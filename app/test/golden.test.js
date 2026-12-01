@@ -47,8 +47,9 @@ test('golden: target key areas', opts, () => {
 test('golden: question IDs for sets 1 and 2', opts, () => {
   const p = pupil('golden03');
   assert.deepEqual(ids(planPupil(run, p, { ...DEFAULT_SETTINGS, set: 1 })), [
-    ['MO2', ['2026-S1-Q08', '2025-S1-Q10', '2025-S1-Q11', '2024-S1-Q10', '2024-S1-Q11'], ['2026-S2-Q07', '2025-S2-Q06', '2024-S2-Q06']],
-    ['CB4', ['2026-S1-Q04', '2026-S1-Q06', '2025-S1-Q04', '2024-S1-Q05', '2023-S1-Q04'], ['2025-S2-Q03', '2024-S2-Q04', '2023-S2-Q04']],
+    // last written question in each key area is the extra extended response (only X question in the pool)
+    ['MO2', ['2026-S1-Q08', '2025-S1-Q10', '2025-S1-Q11', '2024-S1-Q10', '2024-S1-Q11'], ['2026-S2-Q07', '2025-S2-Q06', '2024-S2-Q06', '2017-S2-Q09']],
+    ['CB4', ['2026-S1-Q04', '2026-S1-Q06', '2025-S1-Q04', '2024-S1-Q05', '2023-S1-Q04'], ['2025-S2-Q03', '2024-S2-Q04', '2023-S2-Q04', '2018-S2-Q04']],
   ]);
   assert.deepEqual(ids(planPupil(run, p, { ...DEFAULT_SETTINGS, set: 2 })), [
     ['MO2', ['2023-S1-Q09', '2023-S1-Q10', '2022-S1-Q07', '2022-S1-Q08', '2022-S1-Q09'], ['2023-S2-Q09', '2022-S2-Q10', '2021-S2-Q08']],
@@ -59,17 +60,27 @@ test('golden: question IDs for sets 1 and 2', opts, () => {
 test('golden: page references for golden pupils', opts, () => {
   const p = pupil('golden03');
   const L = layoutBooklet(planPupil(run, p, DEFAULT_SETTINGS).booklet);
-  assert.deepEqual([L.index.sectionPage, L.index.miStart, L.index.miSectionPage], [[4, 9], 17, [17, 18]]);
+  assert.deepEqual([L.index.sectionPage, L.index.miStart, L.index.miSectionPage], [[4, 10], 19, [19, 21]]);
   assert.deepEqual(L.index.qPages['2026-S2-Q07'], [6]);
-  assert.equal(L.index.miPage['2026-S2-Q07'], 17);
-  assert.equal(L.index.miPage['2024-S2-Q04'], 20);
+  assert.equal(L.index.miPage['2026-S2-Q07'], 19);
+  assert.equal(L.index.miPage['2024-S2-Q04'], 23);
 });
 
-test('page-reference check passes for every class pupil, sets 1-6, 5 and All key areas', opts, () => {
-  for (const p of klass.pupils) for (const set of [1, 2, 3, 4, 5, 6]) for (const maxKAs of [5, 'all']) {
-    const plan = planPupil(run, p, { ...DEFAULT_SETTINGS, set, maxKAs });
-    assert.deepEqual(checkLayout(layoutBooklet(plan.booklet), plan.booklet), [], `${p.email} set ${set} ${maxKAs}`);
+test('page-reference check passes for every class pupil, sets 1-6 and random, 5 and All key areas', opts, () => {
+  const modes = [1, 2, 3, 4, 5, 6].map((set) => [{ set }, null]).concat([[{ selectionMode: 'random' }, 'R-7K4Q'], [{ selectionMode: 'random' }, 'R-0000']]);
+  for (const p of klass.pupils) for (const [m, code] of modes) for (const maxKAs of [5, 'all']) {
+    const plan = planPupil(run, p, { ...DEFAULT_SETTINGS, ...m, maxKAs }, code);
+    assert.deepEqual(checkLayout(layoutBooklet(plan.booklet), plan.booklet), [], `${p.email} ${JSON.stringify(m)} ${maxKAs}`);
   }
+});
+
+test('random mode: same code, same booklet; questions only from the pupil\'s target pools', opts, () => {
+  const p = pupil('golden03');
+  const s = { ...DEFAULT_SETTINGS, selectionMode: 'random' };
+  const a = planPupil(run, p, s, 'R-7K4Q'), b = planPupil(run, p, s, 'R-7K4Q');
+  assert.deepEqual(ids(a), ids(b));
+  assert.equal(a.code, 'R-7K4Q');
+  for (const sec of a.booklet.sections) for (const q of [...sec.mcq, ...sec.written]) assert.equal(q.ka, sec.ka);
 });
 
 test('class run: one PDF per pupil in the ZIP, unique names', opts, async () => {
@@ -94,5 +105,5 @@ test('renders a booklet PDF', opts, async () => {
   const plan = planPupil(run, pupil('golden03'), DEFAULT_SETTINGS);
   const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
   assert.ok(bytes.length > 100000);
-  assert.equal(layout.total, 20);
+  assert.equal(layout.total, 24);
 });
