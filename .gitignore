@@ -1,0 +1,21 @@
+# Never commit papers, crops, packs or real data (brief sections 2, 12, 13)
+*.pdf
+*.png
+packs/
+*.zip
+*.xlsx
+*.xls
+*.csv
+!test-data/**/*.xlsx
+!test-data/**/*.csv
+
+# Build output and dependencies
+dist/
+node_modules/
+_site/
+
+# OS clutter
+.DS_Store
+
+# Build brief stays local (Brian, 01/12/2026)
+CLAUDE.md

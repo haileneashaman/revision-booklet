@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; worker-src 'self' blob:">
+<title>Booklet Tool Network Check</title>
+<link rel="stylesheet" href="check.css">
+<script src="check.js" defer></script>
+<script type="module" src="module-test.js"></script>
+</head>
+<body>
+<main>
+  <h1>Revision Booklet Tool: browser check</h1>
+  <p class="lead">This page checks that a school device can run the booklet tool. It sends nothing anywhere and stores nothing about you.</p>
+
+  <p id="noscript" class="warn">If this message does not disappear within a few seconds, scripts are blocked on this device. Please tell Brian.</p>
+
+  <section>
+    <h2>Automatic checks</h2>
+    <table>
+      <thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead>
+      <tbody id="results"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Manual checks</h2>
+    <ol>
+      <li>
+        <p>Choose any file (for example a Word document). Nothing is uploaded.</p>
+        <input type="file" id="picker">
+        <p id="picker-result" class="muted">No file chosen yet.</p>
+      </li>
+      <li>
+        <p>Click the button below. A one-page PDF called <code>network-check.pdf</code> should download. Open it and check it says "Download works".</p>
+        <button type="button" id="download">Download test PDF</button>
+        <p id="download-result" class="muted"></p>
+      </li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Send the results to Brian</h2>
+    <p>Copy the text below and paste it into a Teams message, with a note of which device you used and whether the PDF downloaded.</p>
+    <textarea id="summary" rows="14" readonly></textarea>
+    <button type="button" id="copy">Copy results</button>
+    <span id="copy-result" class="muted"></span>
+  </section>
+</main>
+</body>
+</html>
