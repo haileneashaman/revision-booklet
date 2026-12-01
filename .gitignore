@@ -19,3 +19,6 @@ _site/
 
 # Build brief stays local (Brian, 01/12/2026)
 CLAUDE.md
+.venv/
+__pycache__/
+work/

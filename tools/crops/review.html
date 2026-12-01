@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crop Review</title>
+<style>
+:root {
+  --bg: #f4f4f2; --card: #ffffff; --fg: #1d1d1b; --muted: #66665f; --line: #d9d9d4;
+  --ok: #1a7f37; --ok-bg: #e6f4ea; --flag: #b45309; --flag-bg: #fdf0e1; --accent: #1f4e79;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--line); padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; }
+header h1 { font-size: 1.05rem; margin: 0; }
+.counts span { margin-right: 12px; font-variant-numeric: tabular-nums; }
+.counts .a { color: var(--ok); } .counts .f { color: var(--flag); }
+.bar { flex: 1 1 160px; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; min-width: 120px; }
+.bar div { height: 100%; background: var(--ok); }
+select, button, textarea { font: inherit; }
+button { padding: 4px 12px; border: 1px solid var(--line); background: var(--card); border-radius: 6px; cursor: pointer; }
+button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+main { max-width: 1400px; margin: 0 auto; padding: 16px; }
+h2 { margin: 28px 0 10px; font-size: 1.15rem; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+h2 small { color: var(--muted); font-weight: 400; font-size: 0.85rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--line); border-radius: 8px; margin: 0 0 14px; padding: 12px 14px; }
+.card.approved { border-left-color: var(--ok); }
+.card.flagged { border-left-color: var(--flag); background: var(--flag-bg); }
+.card.current { outline: 2px solid var(--accent); outline-offset: 2px; }
+.top { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; }
+.top b { font-size: 1rem; }
+.meta { color: var(--muted); font-size: 0.85rem; }
+.actions { margin-left: auto; display: flex; gap: 6px; }
+.btn-a.sel { background: var(--ok); color: #fff; border-color: var(--ok); }
+.btn-f.sel { background: var(--flag); color: #fff; border-color: var(--flag); }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+.col h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 6px; }
+.col img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); background: #fff; margin-bottom: 6px; }
+.note { font-style: italic; color: var(--muted); margin: 4px 0 8px; font-size: 0.9rem; }
+.stemlabel { font-size: 0.8rem; color: var(--accent); margin: 0 0 3px; }
+.answer { font-size: 1.3rem; font-weight: 700; }
+textarea { width: 100%; margin-top: 8px; min-height: 2.6em; }
+.problems { color: #b42318; font-size: 0.9rem; }
+.help { color: var(--muted); font-size: 0.85rem; }
+.empty { color: var(--muted); padding: 40px 0; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Crop review</h1>
+  <div class="counts" id="counts"></div>
+  <div class="bar"><div id="bar"></div></div>
+  <div id="filters"></div>
+  <select id="jump" aria-label="Go to paper"></select>
+  <span class="help">Keys: J / K next / previous, A approve, F flag</span>
+</header>
+<main id="main"><p class="empty">Loading…</p></main>
+<script>
+'use strict';
+let data = {}, filter = 'pending', current = null;
+
+function label(id) {
+  const [y, s, q] = id.split('-');
+  return `${y} Section ${s.slice(1)} Question ${parseInt(q.slice(1), 10)}`;
+}
+
+async function save(ids, body) {
+  const r = await fetch('/api/status', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(Object.assign({ ids }, body)) });
+  if (!r.ok) alert('Could not save. Is the review script still running?');
+}
+
+function counts() {
+  const v = Object.values(data);
+  const a = v.filter(e => e.status === 'approved').length, f = v.filter(e => e.status === 'flagged').length;
+  document.getElementById('counts').innerHTML =
+    `<span class="a">${a} approved</span><span class="f">${f} flagged</span><span>${v.length - a - f} to check</span>`;
+  document.getElementById('bar').style.width = (100 * (a + f) / v.length).toFixed(1) + '%';
+}
+
+function regions(list, out) {
+  for (const r of list) {
+    if (r.note) { const p = document.createElement('p'); p.className = 'note'; p.textContent = r.note; out.appendChild(p); continue; }
+    const img = document.createElement('img');
+    img.src = r.img; img.loading = 'lazy';
+    img.width = Math.round((r.bbox[2] - r.bbox[0]) * 1.15);
+    img.alt = `${r.file} page ${r.page}`;
+    img.title = `${r.file}, page ${r.page}`;
+    out.appendChild(img);
+  }
+}
+
+function card(id, e) {
+  const c = document.createElement('div');
+  c.className = 'card ' + e.status; c.id = id;
+  const top = document.createElement('div'); top.className = 'top';
+  const marks = e.type === 'MCQ' ? '1 mark' : `${e.marks} marks`;
+  top.innerHTML = `<b></b><span class="meta"></span><div class="actions">
+    <button class="btn-a">Approve</button><button class="btn-f">Flag</button></div>`;
+  top.querySelector('b').textContent = label(id);
+  top.querySelector('.meta').textContent = `${e.type}, ${marks}` + (e.stem_group ? `, shared stem ${e.stem_group}` : '');
+  c.appendChild(top);
+  if (e.problems && e.problems.length) {
+    const p = document.createElement('p'); p.className = 'problems'; p.textContent = 'Finder problems: ' + e.problems.join(' | ');
+    c.appendChild(p);
+  }
+  const cols = document.createElement('div'); cols.className = 'cols';
+  const qc = document.createElement('div'); qc.className = 'col'; qc.innerHTML = '<h3>Question</h3>';
+  if (e.stem && e.stem.length) {
+    const s = document.createElement('p'); s.className = 'stemlabel'; s.textContent = 'Shared introduction (prints with this question):';
+    qc.appendChild(s); regions(e.stem, qc);
+  }
+  regions(e.question, qc);
+  const mc = document.createElement('div'); mc.className = 'col'; mc.innerHTML = '<h3>Marking instructions</h3>';
+  if (e.type === 'MCQ') {
+    const a = document.createElement('p'); a.className = 'answer'; a.textContent = 'Answer: ' + (e.mcq_answer || '?'); mc.appendChild(a);
+  } else regions(e.mi || [], mc);
+  cols.append(qc, mc); c.appendChild(cols);
+  const ta = document.createElement('textarea');
+  ta.placeholder = 'What is wrong with this crop? (saved when you click away)';
+  ta.value = e.comment || ''; ta.hidden = e.status !== 'flagged';
+  ta.addEventListener('change', () => { e.comment = ta.value; save([id], { comment: ta.value }); });
+  c.appendChild(ta);
+  const set = (st) => {
+    e.status = e.status === st ? 'pending' : st;
+    save([id], { status: e.status });
+    c.className = 'card ' + e.status + (current === c ? ' current' : '');
+    top.querySelector('.btn-a').classList.toggle('sel', e.status === 'approved');
+    top.querySelector('.btn-f').classList.toggle('sel', e.status === 'flagged');
+    ta.hidden = e.status !== 'flagged';
+    if (e.status === 'flagged') ta.focus();
+    counts();
+  };
+  top.querySelector('.btn-a').classList.toggle('sel', e.status === 'approved');
+  top.querySelector('.btn-f').classList.toggle('sel', e.status === 'flagged');
+  top.querySelector('.btn-a').onclick = () => { set('approved'); if (e.status === 'approved') move(1); };
+  top.querySelector('.btn-f').onclick = () => set('flagged');
+  c.addEventListener('click', () => setCurrent(c));
+  c._set = set;
+  return c;
+}
+
+function render() {
+  const main = document.getElementById('main'); main.textContent = '';
+  const jump = document.getElementById('jump'); jump.innerHTML = '<option value="">Go to paper…</option>';
+  const bySheet = {};
+  for (const [id, e] of Object.entries(data)) (bySheet[e.sheet] = bySheet[e.sheet] || []).push(id);
+  let shown = 0;
+  for (const [sheet, ids] of Object.entries(bySheet)) {
+    const vis = ids.filter(id => filter === 'all' || data[id].status === filter);
+    const pending = ids.filter(id => data[id].status === 'pending');
+    const h = document.createElement('h2'); h.id = 'paper-' + sheet;
+    h.innerHTML = `<span></span><small></small>`;
+    h.querySelector('span').textContent = sheet === 'Specimen' ? 'Specimen paper' : sheet + ' paper';
+    h.querySelector('small').textContent = `${ids.length} questions, ${pending.length} to check`;
+    if (pending.length && filter !== 'approved') {
+      const b = document.createElement('button'); b.textContent = `Approve all ${pending.length} unchecked on this paper`;
+      b.onclick = () => {
+        if (!confirm(`Approve all ${pending.length} unchecked questions in the ${sheet} paper without looking at each one?`)) return;
+        pending.forEach(id => data[id].status = 'approved'); save(pending, { status: 'approved' }); counts(); render();
+      };
+      h.appendChild(b);
+    }
+    main.appendChild(h);
+    const o = document.createElement('option'); o.value = sheet; o.textContent = sheet; jump.appendChild(o);
+    for (const id of vis) { main.appendChild(card(id, data[id])); shown++; }
+  }
+  if (!shown) main.insertAdjacentHTML('beforeend', '<p class="empty">Nothing to show with this filter.</p>');
+  current = null;
+}
+
+function setCurrent(c) {
+  if (current) current.classList.remove('current');
+  current = c; if (c) c.classList.add('current');
+}
+function move(d) {
+  const cards = [...document.querySelectorAll('.card')];
+  if (!cards.length) return;
+  let i = current ? cards.indexOf(current) + d : 0;
+  i = Math.max(0, Math.min(cards.length - 1, i));
+  setCurrent(cards[i]); cards[i].scrollIntoView({ block: 'start', behavior: 'smooth' });
+  window.scrollBy(0, -70);
+}
+document.addEventListener('keydown', ev => {
+  if (ev.target.tagName === 'TEXTAREA' || ev.metaKey || ev.ctrlKey) return;
+  const k = ev.key.toLowerCase();
+  if (k === 'j') move(1); else if (k === 'k') move(-1);
+  else if (k === 'a' && current) { current._set('approved'); move(1); }
+  else if (k === 'f' && current) { ev.preventDefault(); current._set('flagged'); }
+});
+document.getElementById('jump').onchange = ev => {
+  const el = document.getElementById('paper-' + ev.target.value); if (el) el.scrollIntoView();
+  ev.target.value = '';
+};
+const F = document.getElementById('filters');
+for (const [k, t] of [['pending', 'To check'], ['flagged', 'Flagged'], ['approved', 'Approved'], ['all', 'All']]) {
+  const b = document.createElement('button'); b.textContent = t; b.dataset.k = k;
+  b.onclick = () => { filter = k; [...F.children].forEach(x => x.classList.toggle('on', x.dataset.k === k)); render(); };
+  if (k === filter) b.classList.add('on');
+  F.appendChild(b);
+}
+fetch('/api/crops').then(r => r.json()).then(d => { data = d; counts(); render(); });
+</script>
+</body>
+</html>
