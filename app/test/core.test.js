@@ -1,0 +1,115 @@
+// Unit tests on synthetic data (no SQA content, no pupil data).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
+import { parseForms } from '../src/core/forms.js';
+import { diagnose, kaScores } from '../src/core/diagnose.js';
+import { poolOrder, selectSet } from '../src/core/select.js';
+import { layoutBooklet, refText } from '../src/core/layout.js';
+import { checkLayout } from '../src/core/check.js';
+
+const KAS = ['CB1', 'CB2', 'MO1', 'SK'].map((code) => ({ code, name: `Area ${code}` }));
+const PRELIM = [
+  { id: 'P-S1-Q01', ka: 'CB1', marks: 1, formTitle: 'S1-Q01 [1]', formKey: 'S1-Q01' },
+  { id: 'P-S2-Q01', ka: 'CB1', marks: 5, formTitle: 'S2-Q01 [5]', formKey: 'S2-Q01' },
+  { id: 'P-S2-Q02', ka: 'CB2', marks: 6, formTitle: 'S2-Q02 [6]', formKey: 'S2-Q02' },
+  { id: 'P-S2-Q03ab', ka: 'MO1', marks: 4, formTitle: 'S2-Q03ab [4]', formKey: 'S2-Q03ab' },
+  { id: 'P-S2-Q03cd', ka: 'SK', marks: 4, formTitle: 'S2-Q03cd [4]', formKey: 'S2-Q03cd' },
+];
+
+function xlsx(rows) {
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Sheet1');
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+}
+
+test('Forms: matching, blanks, bad values, duplicates', () => {
+  const head = ['Id', 'Start time', 'Completion time', 'Email', 'Name', 'S1-Q01 [1]', 'S2-Q01 [5]', 'S2-Q02 [6]', 'S2-Q03ab [4]', 'Comments?'];
+  const bytes = xlsx([
+    head,
+    [1, '2026-01-20 09:00', '2026-01-20 09:10', 'A@pupils.example', 'Ann', 1, 3, null, 9, ''],
+    [2, '2026-01-20 09:00', '2026-01-20 09:12', 'b@pupils.example', 'Ben', 0, 2.5, 6, 'x', ''],
+    [3, '2026-01-21 09:00', '2026-01-21 09:12', 'a@pupils.example', 'Ann', 1, 5, 6, 4, ''],
+  ]);
+  const r = parseForms(bytes, PRELIM);
+  assert.equal(r.pupils.length, 2);
+  assert.deepEqual(r.unmatchedColumns, ['Comments?']);
+  assert.deepEqual(r.unmatchedRows, ['S2-Q03cd [4]']);
+  assert.deepEqual(r.duplicates.map((d) => d.email), ['a@pupils.example']);
+  const ann = r.pupils.find((p) => p.email === 'a@pupils.example');
+  assert.equal(ann.scores['P-S2-Q01'], 5, 'latest submission wins');
+  const ben = r.pupils.find((p) => p.name === 'Ben');
+  assert.equal(ben.scores['P-S2-Q01'], null, 'decimal is flagged and treated as missing');
+  assert.equal(ben.issues.length, 2);
+});
+
+test('Forms: asks for column mapping when there is no email column', () => {
+  const r = parseForms(xlsx([['Pupil', 'S1-Q01 [1]'], ['x', 1]]), PRELIM);
+  assert.equal(r.needsMapping, true);
+});
+
+test('Diagnosis: blanks are missing, threshold, priority, extension', () => {
+  const W = { CB1: 0.1, CB2: 0.3, MO1: 0.2, SK: 0.4 };
+  const S = { threshold: 0.35, prioritise: true, maxKAs: 5 };
+  // CB1 2/6 lost = 33% (not eligible); CB2 3/6 = 50%; MO1 blank (not assessed); SK 2/4 = 50%
+  const p = { scores: { 'P-S1-Q01': 1, 'P-S2-Q01': 3, 'P-S2-Q02': 3, 'P-S2-Q03ab': null, 'P-S2-Q03cd': 2 } };
+  const sc = kaScores(p, PRELIM);
+  assert.equal(sc.MO1, undefined);
+  const d = diagnose(p, PRELIM, KAS, W, S);
+  assert.deepEqual(d.targets, ['CB2', 'SK'], 'CB2 3x0.3=0.9 beats SK 2x0.4=0.8');
+  assert.deepEqual(diagnose(p, PRELIM, KAS, W, { ...S, prioritise: false }).targets, ['CB2', 'SK']);
+  assert.deepEqual(diagnose(p, PRELIM, KAS, W, { ...S, maxKAs: 1 }).targets, ['CB2']);
+  const full = { scores: { 'P-S1-Q01': 1, 'P-S2-Q01': 4, 'P-S2-Q02': 6, 'P-S2-Q03ab': 4, 'P-S2-Q03cd': 4 } };
+  const e = diagnose(full, PRELIM, KAS, W, S);
+  assert.equal(e.extension, true);
+  assert.deepEqual(e.targets, ['CB1', 'SK', 'CB2'], 'most marks lost first, then % lost, then weight');
+});
+
+const bankQ = (sheet, section, number, extra = {}) => ({
+  id: `${sheet}-S${section}-Q${String(number).padStart(2, '0')}`, sheet, section, number, ka: 'CB1',
+  type: section === 1 ? 'MCQ' : 'Written', marks: section === 1 ? 1 : 4, ...extra,
+});
+
+test('Pool order: current newest first, specimen, old papers, pushed group last', () => {
+  const current = new Set(['Specimen', '2018', '2026']);
+  const bank = [bankQ('2014', 1, 3), bankQ('Specimen', 1, 2), bankQ('2018', 1, 9), bankQ('2026', 1, 4),
+    bankQ('2026', 1, 1, { outOfCourse: true }), bankQ('2016', 1, 5), bankQ('2018', 1, 2, {})];
+  const order = poolOrder(bank, 'CB1', current, new Set(['2018-S1-Q09'])).map((q) => q.id);
+  assert.deepEqual(order, ['2026-S1-Q04', '2018-S1-Q02', 'Specimen-S1-Q02', '2016-S1-Q05', '2014-S1-Q03',
+    '2026-S1-Q01', '2018-S1-Q09']);
+});
+
+test('Sets: blocks, no repeats, similar pairs kept apart, short pools', () => {
+  const m = [1, 2, 3, 4, 5, 6, 7].map((n) => bankQ('2026', 1, n));
+  m[1].similarTo = '2026-S1-Q01';                       // Q2 is near-identical to Q1
+  const s1 = selectSet(m, [], 3, 0, 1).mcq.map((q) => q.number);
+  const s2 = selectSet(m, [], 3, 0, 2).mcq.map((q) => q.number);
+  const s3 = selectSet(m, [], 3, 0, 3);
+  assert.deepEqual(s1, [1, 3, 4], 'Q2 skipped because Q1 is in the set');
+  assert.deepEqual(s2, [2, 5, 6]);
+  assert.deepEqual(s3.mcq.map((q) => q.number), [7]);
+  assert.equal(s3.shortMcq, true);
+});
+
+const region = (h, page = 1) => ({ file: 'f.pdf', page, bbox: [50, 50, 500, 50 + h], masks: [] });
+const q = (id, type, qh, mih = 100) => ({ id, sheet: '2026', section: type === 'MCQ' ? 1 : 2, number: 1, type,
+  mcqAnswer: 'A', crop: { question: Array.isArray(qh) ? qh.map((h, i) => region(h, i + 1)) : [region(qh)], mi: [region(mih)] } });
+
+test('Layout: packing, sections on new pages, long questions, page-reference check', () => {
+  const booklet = { sections: [
+    { ka: 'CB1', name: 'One', mcq: [q('a', 'MCQ', 200), q('b', 'MCQ', 200), q('c', 'MCQ', 200)],
+      written: [q('d', 'Written', 300), q('e', 'Written', 300), q('f', 'Written', [700, 700, 400])] },
+    { ka: 'CB2', name: 'Two', mcq: [], written: [q('g', 'Written', 500)] },
+    { ka: 'MO1', name: 'Three', mcq: [], written: [], empty: true },
+  ] };
+  const L = layoutBooklet(booklet);
+  assert.deepEqual(checkLayout(L, booklet), []);
+  const qp = L.index.qPages;
+  assert.deepEqual([qp.a, qp.b, qp.c], [[4], [4], [4]], 'three MCQs share a page');
+  assert.deepEqual([qp.d, qp.e], [[5], [5]], 'two written questions share a page when both fit');
+  assert.deepEqual(qp.f, [6, 7, 8], 'a three-page question breaks only between source pages');
+  assert.equal(L.index.sectionPage[1], 9, 'each section starts on a new page');
+  assert.equal(refText([12]), 'Marking instructions: page 12');
+  assert.equal(refText([12, 13]), 'Marking instructions: pages 12–13');
+  assert.equal(refText([12, 14]), 'Marking instructions: pages 12 and 14');
+});

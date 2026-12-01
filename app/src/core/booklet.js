@@ -1,0 +1,54 @@
+// Ties diagnosis, selection, layout, rendering and the page-reference check together.
+import { examWeights, diagnose } from './diagnose.js';
+import { selectBooklet } from './select.js';
+import { layoutBooklet } from './layout.js';
+import { checkLayout } from './check.js';
+import { renderBooklet } from './render.js';
+
+export const DEFAULT_SETTINGS = {
+  threshold: 0.35,
+  prioritise: true,
+  maxKAs: 5,
+  mcqPerKA: 5,
+  writtenPerKA: 3,
+  set: 1,
+  nameDisplay: 'name',          // 'name' | 'blank'
+  prelimName: '',
+};
+
+/** Everything the run needs once per pack + prelim (not per pupil). */
+export function prepareRun(pack, prelim) {
+  return {
+    pack,
+    prelim,
+    weights: examWeights(pack.bank, pack.current),
+    seen: new Set(prelim.map((r) => r.source).filter(Boolean)),
+    kaName: new Map(pack.meta.key_areas.map((k) => [k.code, k.name])),
+  };
+}
+
+/** Targets and selected questions for one pupil (no PDF yet). */
+export function planPupil(run, pupil, settings) {
+  const d = diagnose(pupil, run.prelim, run.pack.meta.key_areas, run.weights, settings);
+  const sel = selectBooklet(run.pack.bank, d.targets, run.pack.current, run.seen, settings);
+  const sections = sel.map((s) => ({ ...s, name: run.kaName.get(s.ka) || s.ka }));
+  return { pupil, diagnosis: d, booklet: { sections } };
+}
+
+/** Lay out, check and render one booklet. Throws if the page-reference check fails. */
+export async function buildPdf(run, plan, settings, fonts, sources, extra = {}) {
+  const layout = layoutBooklet(plan.booklet);
+  const errors = checkLayout(layout, plan.booklet);
+  if (errors.length) throw new Error('Page-reference check failed:\n' + errors.join('\n'));
+  const info = {
+    display: run.pack.meta.display_name,
+    prelimName: settings.prelimName,
+    pupilLine: settings.nameDisplay === 'name' && plan.pupil ? plan.pupil.name : null,
+    setLabel: `Set ${settings.set}`,
+    extension: plan.diagnosis?.extension || false,
+    date: extra.date || new Date(),
+    crest: extra.crest || null,
+  };
+  const bytes = await renderBooklet(layout, plan.booklet, info, fonts, sources);
+  return { bytes, layout };
+}

@@ -1,0 +1,293 @@
+// Revision Booklet Tool: page controller.
+// Pupil data (Forms results) is held in memory only and cleared when the page reloads.
+import './styles.css';
+import { loadPack } from './core/pack.js';
+import { readWorkbook, readPrelim } from './core/workbooks.js';
+import { parseForms } from './core/forms.js';
+import { notAssessable } from './core/diagnose.js';
+import { prepareRun, planPupil, buildPdf, DEFAULT_SETTINGS } from './core/booklet.js';
+import { SourceCache } from './core/render.js';
+import { loadFonts } from './ui/fonts.js';
+import * as store from './ui/store.js';
+
+const app = document.getElementById('app');
+const S = {
+  packs: [], packKey: null, pack: null, run: null, sources: null,
+  prelim: null, prelimFile: '', formsBytes: null, formsFile: '', forms: null,
+  settings: store.loadSettings({ ...DEFAULT_SETTINGS, lastPack: null }),
+  crest: null, plans: null, busy: '', error: '', note: '',
+};
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const readFile = (f) => f.arrayBuffer().then((b) => new Uint8Array(b));
+const kaName = (c) => S.pack?.meta.key_areas.find((k) => k.code === c)?.name || c;
+
+function setBusy(msg) { S.busy = msg; S.error = ''; render(); }
+function fail(e) { S.busy = ''; S.error = e.message || String(e); render(); }
+
+// ---------------------------------------------------------------- actions
+async function refreshPacks() { S.packs = await store.listPacks(); }
+
+async function selectPack(key) {
+  setBusy('Opening the pack…');
+  try {
+    const rec = await store.getPack(key);
+    if (!rec) throw new Error('That pack is no longer saved in this browser. Load it again.');
+    S.pack = await loadPack(rec.bytes);
+    S.packKey = key;
+    S.sources = new SourceCache(S.pack.paper);
+    S.settings.lastPack = key; store.saveSettings(S.settings);
+    afterData();
+  } catch (e) { return fail(e); }
+  S.busy = ''; render();
+}
+
+async function onPackFile(file) {
+  setBusy('Reading the pack…');
+  try {
+    const bytes = await readFile(file);
+    const pack = await loadPack(bytes);
+    const key = `${pack.meta.subject}|${pack.meta.level}`;
+    try { await store.savePack(key, pack.meta, bytes); } catch { S.note = 'This browser would not save the pack, so you will need to load it again next time.'; }
+    await refreshPacks();
+    S.pack = pack; S.packKey = key; S.sources = new SourceCache(pack.paper);
+    S.settings.lastPack = key; store.saveSettings(S.settings);
+    afterData();
+  } catch (e) { return fail(new Error(`That file is not a bank pack (${e.message})`)); }
+  S.busy = ''; render();
+}
+
+async function removePack() {
+  if (!S.packKey || !confirm(`Remove ${S.pack.meta.display_name} from this browser? You can load it again from Teams.`)) return;
+  await store.deletePack(S.packKey);
+  S.pack = null; S.packKey = null; S.plans = null;
+  await refreshPacks(); render();
+}
+
+async function onPrelimFile(file) {
+  try {
+    S.prelim = readPrelim(readWorkbook(await readFile(file)));
+    S.prelimFile = file.name;
+    if (!S.settings.prelimName) S.settings.prelimName = file.name.replace(/\.xlsx?$/i, '').replace(/_/g, ' ').replace(/ Coding$/i, '');
+    if (S.formsBytes) S.forms = parseForms(S.formsBytes, S.prelim.rows);
+    afterData();
+  } catch (e) { return fail(e); }
+  render();
+}
+
+async function onFormsFile(file) {
+  try {
+    S.formsBytes = await readFile(file);
+    S.formsFile = file.name;
+    S.forms = S.prelim ? parseForms(S.formsBytes, S.prelim.rows) : null;
+    afterData();
+  } catch (e) { return fail(new Error(`Could not read the Forms export: ${e.message}`)); }
+  render();
+}
+
+function applyMapping(form) {
+  const v = (n) => Number(form.elements[n].value);
+  S.forms = parseForms(S.formsBytes, S.prelim.rows, { email: v('email'), name: v('name'), time: v('time') });
+  afterData(); render();
+}
+
+function afterData() {
+  S.plans = null;
+  if (S.pack && S.prelim) S.run = prepareRun(S.pack, S.prelim.rows);
+  if (S.run && S.forms && !S.forms.needsMapping) {
+    S.plans = S.forms.pupils.map((p) => planPupil(S.run, p, S.settings));
+  }
+}
+
+function onSetting(name, value) {
+  S.settings[name] = value;
+  store.saveSettings(S.settings);
+  afterData(); render();
+}
+
+async function onCrest(file) {
+  try {
+    const bytes = await readFile(file);
+    const type = /png$/i.test(file.type) ? 'png' : /jpe?g$/i.test(file.type) ? 'jpg' : null;
+    if (!type) throw new Error('The crest must be a PNG or JPG image.');
+    S.crest = { bytes, type };
+    try { await store.saveCrest(S.crest); } catch { /* not saved; still used this session */ }
+  } catch (e) { return fail(e); }
+  render();
+}
+async function removeCrest() { S.crest = null; try { await store.deleteCrest(); } catch { /* ignore */ } render(); }
+
+function download(bytes, name, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim();
+
+async function generate(i) {
+  const plan = S.plans[i];
+  setBusy(`Making ${plan.pupil.name}'s booklet…`);
+  try {
+    const fonts = await loadFonts();
+    const { bytes } = await buildPdf(S.run, plan, S.settings, fonts, S.sources, { crest: S.crest });
+    download(bytes, safeName(`${plan.pupil.name} - ${S.pack.meta.display_name} - Set ${S.settings.set}.pdf`), 'application/pdf');
+  } catch (e) { return fail(e); }
+  S.busy = ''; render();
+}
+
+// ---------------------------------------------------------------- views
+function stepPack() {
+  const opts = S.packs.map((p) => `<option value="${esc(p.key)}" ${p.key === S.packKey ? 'selected' : ''}>${esc(p.meta.display_name)} (version ${esc(p.meta.version)})</option>`).join('');
+  const info = S.pack ? `<p class="ok">${esc(S.pack.meta.display_name)}: ${S.pack.bank.length} past paper questions, version ${esc(S.pack.meta.version)}.</p>` : '';
+  return `<section class="card"><h2><span class="num">1</span> Subject and level</h2>
+    ${S.packs.length ? `<label class="field">Saved in this browser <select data-act="pack">${S.packKey ? '' : '<option value="">Choose…</option>'}${opts}</select></label>` : '<p>No bank pack is saved in this browser yet. Load the pack ZIP from Teams.</p>'}
+    ${info}
+    <div class="row">
+      <label class="button">${S.pack ? 'Replace pack…' : 'Load pack…'}<input type="file" accept=".zip" data-act="packfile" hidden></label>
+      ${S.pack ? '<button data-act="removepack" class="quiet">Remove from this browser</button>' : ''}
+    </div></section>`;
+}
+
+function stepMode() {
+  return `<section class="card"><h2><span class="num">2</span> Mode</h2>
+    <div class="row"><label class="radio"><input type="radio" checked> From Forms results</label>
+    <label class="radio muted"><input type="radio" disabled> Manual (no pupil data) — coming in a later stage</label></div></section>`;
+}
+
+function issuesView(f) {
+  const bad = f.pupils.filter((p) => p.issues.length);
+  const miss = f.pupils.filter((p) => p.missing.length);
+  const li = (a) => a.map((x) => `<li>${x}</li>`).join('');
+  const parts = [];
+  if (f.duplicates.length) parts.push(`<h4>Submitted more than once (the latest is used)</h4><ul>${li(f.duplicates.map((d) => `${esc(d.name)} (${esc(d.email)}): ${d.count} submissions`))}</ul>`);
+  if (bad.length) parts.push(`<h4>Scores that could not be used (treated as missing)</h4><ul>${li(bad.flatMap((p) => p.issues.map((x) => `${esc(p.name)}: ${esc(x.title)} = "${esc(x.value)}" (${esc(x.problem)})`)))}</ul>`);
+  if (miss.length) parts.push(`<h4>Missing answers (left out of that pupil's key area totals)</h4><ul>${li(miss.map((p) => `${esc(p.name)}: ${p.missing.length} missing <span class="muted">(${esc(p.missing.join(', '))})</span>`))}</ul>`);
+  if (f.unmatchedColumns.length) parts.push(`<h4>Columns that match no prelim question</h4><ul>${li(f.unmatchedColumns.map(esc))}</ul>`);
+  if (f.unmatchedRows.length) parts.push(`<h4>Prelim questions with no column in the export</h4><ul>${li(f.unmatchedRows.map(esc))}</ul>`);
+  if (f.warnings.length) parts.push(`<h4>Warnings</h4><ul>${li(f.warnings.map(esc))}</ul>`);
+  return parts.length ? `<details class="issues" open><summary>${parts.length} kind${parts.length === 1 ? '' : 's'} of data issue to check</summary>${parts.join('')}</details>` : '<p class="ok">No data issues found.</p>';
+}
+
+function mappingView(f) {
+  const opt = (sel) => f.header.map((h, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(h || `Column ${i + 1}`)}</option>`).join('');
+  return `<form class="mapping" data-act="mapping"><p>The tool could not find an email column. Choose which columns hold each item.</p>
+    <label class="field">Email (identifies each pupil) <select name="email">${opt(f.guess.email)}</select></label>
+    <label class="field">Name <select name="name"><option value="-1">None</option>${opt(f.guess.name)}</select></label>
+    <label class="field">Submission time <select name="time"><option value="-1">None</option>${opt(f.guess.time)}</select></label>
+    <button type="submit">Use these columns</button></form>`;
+}
+
+function stepData() {
+  if (!S.pack) return '';
+  const na = S.prelim ? notAssessable(S.prelim.rows, S.pack.meta.key_areas) : [];
+  const f = S.forms;
+  return `<section class="card"><h2><span class="num">3</span> Prelim coding and Forms results</h2>
+    <div class="grid2">
+      <div><p><strong>Prelim coding workbook</strong></p>
+        <label class="button">${S.prelim ? 'Change…' : 'Choose…'}<input type="file" accept=".xlsx" data-act="prelim" hidden></label>
+        ${S.prelim ? `<p class="ok">${esc(S.prelimFile)}: ${S.prelim.rows.length} Form questions.</p>` : ''}</div>
+      <div><p><strong>Forms export</strong> (.xlsx or .csv)</p>
+        <label class="button ${S.prelim ? '' : 'disabled'}">${S.formsFile ? 'Change…' : 'Choose…'}<input type="file" accept=".xlsx,.csv" data-act="forms" ${S.prelim ? '' : 'disabled'} hidden></label>
+        ${f && !f.needsMapping ? `<p class="ok">${esc(S.formsFile)}: ${f.pupils.length} pupils.</p>` : ''}</div>
+    </div>
+    ${na.length ? `<p class="warn">This prelim cannot diagnose: ${esc(na.map((c) => `${c} ${kaName(c)}`).join(', '))}. Use the Manual page for these when it is ready.</p>` : ''}
+    ${f ? (f.needsMapping ? mappingView(f) : issuesView(f)) : ''}
+    <p class="muted small">Pupil results stay on this computer. Nothing is uploaded or saved, and they are cleared when you close or reload the page.</p>
+  </section>`;
+}
+
+function stepSettings() {
+  if (!S.plans) return '';
+  const s = S.settings;
+  const all = s.maxKAs === 'all';
+  return `<section class="card"><h2><span class="num">4</span> Settings</h2>
+    <div class="grid3">
+      <label class="check"><input type="checkbox" data-set="prioritise" ${s.prioritise ? 'checked' : ''}> Prioritise key areas (marks lost × exam weight)</label>
+      <label class="field">Most key areas per booklet
+        <span class="row"><input type="number" min="1" max="20" value="${all ? 5 : esc(s.maxKAs)}" data-set="maxKAs" ${all ? 'disabled' : ''}>
+        <label class="check"><input type="checkbox" data-set="maxAll" ${all ? 'checked' : ''}> All</label></span></label>
+      <label class="field">Target when at least this % is lost <input type="number" min="1" max="100" value="${Math.round(s.threshold * 100)}" data-set="threshold"></label>
+      <label class="field">Multiple-choice questions per key area <input type="number" min="0" max="30" value="${esc(s.mcqPerKA)}" data-set="mcqPerKA"></label>
+      <label class="field">Written questions per key area <input type="number" min="0" max="20" value="${esc(s.writtenPerKA)}" data-set="writtenPerKA"></label>
+      <label class="field">Set number <input type="number" min="1" max="20" value="${esc(s.set)}" data-set="set"></label>
+      <label class="field">Name on the title page <select data-set="nameDisplay">
+        <option value="name" ${s.nameDisplay === 'name' ? 'selected' : ''}>Pupil's name</option>
+        <option value="blank" ${s.nameDisplay === 'blank' ? 'selected' : ''}>Blank "Name:" line</option></select></label>
+      <label class="field">Prelim name on the title page <input type="text" value="${esc(s.prelimName)}" data-set="prelimName"></label>
+      <div class="field">School crest (PNG or JPG)
+        <span class="row"><label class="button">${S.crest ? 'Change…' : 'Upload…'}<input type="file" accept="image/png,image/jpeg" data-act="crest" hidden></label>
+        ${S.crest ? '<button class="quiet" data-act="removecrest">Remove crest</button>' : '<span class="muted">None</span>'}</span></div>
+    </div></section>`;
+}
+
+function stepPreview() {
+  if (!S.plans) return '';
+  const rows = S.plans.map((p, i) => {
+    const secs = p.booklet.sections;
+    const short = secs.filter((s) => s.shortMcq || s.shortWritten).map((s) => s.ka);
+    const targets = secs.map((s) => `<span class="ka" title="${esc(kaName(s.ka))}">${esc(s.ka)}</span>`).join(' ');
+    const counts = secs.map((s) => `${s.mcq.length}+${s.written.length}`).join(', ');
+    const notes = [p.diagnosis.extension ? '<span class="tag">Extension</span>' : '',
+      p.pupil.missing.length ? `<span class="muted">${p.pupil.missing.length} missing</span>` : '',
+      short.length ? `<span class="warn">Pool short: ${esc(short.join(', '))}</span>` : ''].filter(Boolean).join(' ');
+    return `<tr><td>${esc(p.pupil.name)}</td><td>${targets || '<span class="muted">none</span>'}</td><td class="muted">${counts}</td><td>${notes}</td>
+      <td><button data-act="gen" data-i="${i}" ${S.busy ? 'disabled' : ''}>Download booklet</button></td></tr>`;
+  }).join('');
+  return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2>
+    <p class="muted small">Questions are shown as multiple-choice + written per key area, in booklet order. A whole-class ZIP and the teacher summary come in later stages.</p>
+    <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>Target key areas</th><th>Questions</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+  </section>`;
+}
+
+function render() {
+  app.innerHTML = `
+    <header><h1>Revision Booklet Tool</h1><p class="muted">Bespoke past paper booklets from prelim results. Everything happens on this computer.</p></header>
+    ${S.error ? `<p class="error" role="alert">${esc(S.error)}</p>` : ''}
+    ${S.note ? `<p class="warn">${esc(S.note)}</p>` : ''}
+    ${S.busy ? `<p class="busy" role="status">${esc(S.busy)}</p>` : ''}
+    ${stepPack()}${S.pack ? stepMode() : ''}${stepData()}${stepSettings()}${stepPreview()}`;
+}
+
+// ---------------------------------------------------------------- events
+app.addEventListener('change', (ev) => {
+  const t = ev.target;
+  const act = t.dataset.act;
+  if (act === 'pack' && t.value) selectPack(t.value);
+  else if (act === 'packfile' && t.files[0]) onPackFile(t.files[0]);
+  else if (act === 'prelim' && t.files[0]) onPrelimFile(t.files[0]);
+  else if (act === 'forms' && t.files[0]) onFormsFile(t.files[0]);
+  else if (act === 'crest' && t.files[0]) onCrest(t.files[0]);
+  const set = t.dataset.set;
+  if (!set) return;
+  const num = (v, lo, hi, d) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  if (set === 'prioritise') onSetting('prioritise', t.checked);
+  else if (set === 'maxAll') onSetting('maxKAs', t.checked ? 'all' : 5);
+  else if (set === 'maxKAs') onSetting('maxKAs', num(t.value, 1, 20, 5));
+  else if (set === 'threshold') onSetting('threshold', num(t.value, 1, 100, 35) / 100);
+  else if (set === 'mcqPerKA') onSetting('mcqPerKA', num(t.value, 0, 30, 5));
+  else if (set === 'writtenPerKA') onSetting('writtenPerKA', num(t.value, 0, 20, 3));
+  else if (set === 'set') onSetting('set', num(t.value, 1, 20, 1));
+  else if (set === 'nameDisplay') onSetting('nameDisplay', t.value);
+  else if (set === 'prelimName') onSetting('prelimName', t.value.slice(0, 80));
+});
+app.addEventListener('click', (ev) => {
+  const t = ev.target.closest('[data-act]');
+  if (!t) return;
+  if (t.dataset.act === 'gen') generate(Number(t.dataset.i));
+  else if (t.dataset.act === 'removepack') removePack();
+  else if (t.dataset.act === 'removecrest') removeCrest();
+});
+app.addEventListener('submit', (ev) => {
+  if (ev.target.dataset.act === 'mapping') { ev.preventDefault(); applyMapping(ev.target); }
+});
+
+(async () => {
+  render();
+  await refreshPacks();
+  try { S.crest = (await store.getCrest()) || null; } catch { S.crest = null; }
+  const last = S.packs.find((p) => p.key === S.settings.lastPack) || (S.packs.length === 1 ? S.packs[0] : null);
+  if (last) await selectPack(last.key); else render();
+})();
