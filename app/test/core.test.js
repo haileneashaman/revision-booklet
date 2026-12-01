@@ -7,6 +7,7 @@ import { diagnose, kaScores } from '../src/core/diagnose.js';
 import { poolOrder, selectSet, selectRandom, parseCode, newCode, coverage } from '../src/core/select.js';
 import { layoutBooklet, refText } from '../src/core/layout.js';
 import { checkLayout } from '../src/core/check.js';
+import { classRanking, band } from '../src/core/summary.js';
 
 const KAS = ['CB1', 'CB2', 'MO1', 'SK'].map((code) => ({ code, name: `Area ${code}` }));
 const PRELIM = [
@@ -132,6 +133,23 @@ test('Coverage: full sets allowed by the pool', () => {
     ...[1, 2, 3, 4, 5].map((n) => bankQ('2026', 2, n, { skills: n === 5 ? ['X'] : ['K'] }))];
   const c = coverage(bank, 'CB1', new Set(['2026']), new Set(), 3, 2);
   assert.deepEqual(c, { mcq: 7, written: 5, er: 1, sets: 2 });
+});
+
+test('Summary: class ranking and heatmap bands', () => {
+  const plan = (scores, targets) => ({ diagnosis: { scores }, booklet: { sections: targets.map((ka) => ({ ka })) } });
+  const sc = (lost, available) => ({ lost, available, pctLost: lost / available });
+  const plans = [plan({ CB1: sc(3, 6), CB2: sc(0, 6), MO1: sc(1, 4) }, ['CB1']), plan({ CB1: sc(1, 6), CB2: sc(6, 6), MO1: sc(0, 4) }, ['CB2']),
+    plan({ CB2: sc(3, 6), MO1: sc(0, 4), SK: sc(1, 4) }, ['CB2']), plan({ SK: sc(0, 4) }, [])];
+  plans[0].pupil = { scores: { 'P-S2-Q02': 6 } };
+  plans[1].pupil = { scores: { 'P-S2-Q02': 0 } };
+  const r = classRanking(plans, KAS, 0.35, PRELIM);
+  assert.deepEqual(r.map((x) => [x.code, x.priority, Math.round(x.mean * 100), x.eligible, x.targeting, x.assessed]),
+    [['CB2', 'High', 50, 2, 2, 3], ['CB1', 'High', 33, 1, 1, 2], ['SK', 'Low', 13, 0, 0, 2], ['MO1', 'Low', 8, 0, 0, 3]],
+    'High before Low; not-assessed key areas are left out');
+  assert.deepEqual(r[0].questions, [{ title: 'S2-Q02', pct: 0.5 }], 'class % lost per prelim question');
+  assert.equal(band(0.34).label, '20–34%');
+  assert.equal(band(0.35).label, '35–49%', 'the 35% threshold starts a new band');
+  assert.equal(band(1).label, '75–100%');
 });
 
 const region = (h, page = 1) => ({ file: 'f.pdf', page, bbox: [50, 50, 500, 50 + h], masks: [] });

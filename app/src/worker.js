@@ -14,7 +14,7 @@ self.onmessage = async (ev) => {
     const res = await runClass(msg.job,
       (done, total, name) => self.postMessage({ type: 'progress', done, total, name }),
       () => cancelled);
-    self.postMessage({ type: 'done', ...res }, res.zip ? [res.zip.buffer] : []);
+    self.postMessage({ type: 'done', ...res }, [res.zip, res.summary].filter(Boolean).map((b) => b.buffer));
   } catch (e) {
     self.postMessage({ type: 'error', error: e.message || String(e) });
   }

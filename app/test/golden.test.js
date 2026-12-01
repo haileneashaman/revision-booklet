@@ -91,14 +91,36 @@ test('class run: one PDF per pupil in the ZIP, unique names', opts, async () => 
   const papers = {};
   for (const f of papersNeeded(plans)) papers[f] = await run.pack.paper(f);
   let last = null;
+  const summary = { display: 'National 5 Biology', prelimName: 'Prelim', date: Date.UTC(2026, 11, 1), settings: DEFAULT_SETTINGS,
+    keyAreas: run.pack.meta.key_areas, notAssessable: [], issues: golden, coverage: [] };
   const res = await runClass({ display: 'National 5 Biology', plans, settings: DEFAULT_SETTINGS, fonts: FONTS, papers,
-    crest: null, date: Date.UTC(2026, 11, 1) }, (d, t) => { last = [d, t]; });
+    crest: null, date: Date.UTC(2026, 11, 1), summary }, (d, t) => { last = [d, t]; });
   assert.equal(res.made, 6);
   assert.deepEqual(res.failures, []);
   assert.deepEqual(last, [6, 6]);
   const names = Object.keys((await JSZip.loadAsync(res.zip)).files).sort();
   assert.deepEqual(names, ['Golden Allfull (golden01) - Set 1.pdf', 'Golden Allfull (other) - Set 1.pdf',
-    'Golden Allzero - Set 1.pdf', 'Golden Borderline - Set 1.pdf', 'Golden Missing - Set 1.pdf', 'Golden Weak-MO2-CB4 - Set 1.pdf']);
+    'Golden Allzero - Set 1.pdf', 'Golden Borderline - Set 1.pdf', 'Golden Missing - Set 1.pdf', 'Golden Weak-MO2-CB4 - Set 1.pdf',
+    'Teacher summary.pdf']);
+  assert.ok(res.summary.length > 10000);
+});
+
+test('manual booklet: chosen key areas in course order, no pupil data, checks pass', opts, async () => {
+  const { planManual } = await import('../src/core/booklet.js');
+  const plan = planManual(run.pack, ['LE3', 'CB1', 'LE1', 'XX9'], DEFAULT_SETTINGS, null, 'S4 Biology 4B');
+  assert.deepEqual(plan.booklet.sections.map((s) => s.ka), ['CB1', 'LE1', 'LE3'], 'course order; unknown codes ignored');
+  assert.equal(plan.pupil, null);
+  assert.equal(plan.title, 'S4 Biology 4B');
+  for (const s of plan.booklet.sections) assert.equal(s.mcq.length, 5);
+  assert.deepEqual(checkLayout(layoutBooklet(plan.booklet), plan.booklet), []);
+  const all = planManual(run.pack, run.pack.meta.key_areas.map((k) => k.code), { ...DEFAULT_SETTINGS, set: 3 });
+  assert.equal(all.booklet.sections.length, 20);
+  assert.deepEqual(checkLayout(layoutBooklet(all.booklet), all.booklet), [], 'all 20 key areas, set 3 (some pools empty)');
+  assert.ok(all.booklet.sections.some((s) => s.empty || s.shortMcq), 'set 3 runs out somewhere');
+  const r = planManual(run.pack, ['LE5'], { ...DEFAULT_SETTINGS, selectionMode: 'random' }, 'R-7K4Q');
+  assert.deepEqual(ids(r), ids(planManual(run.pack, ['LE5'], { ...DEFAULT_SETTINGS, selectionMode: 'random' }, 'R-7K4Q')));
+  const { bytes } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
+  assert.ok(bytes.length > 100000);
 });
 
 test('renders a booklet PDF', opts, async () => {

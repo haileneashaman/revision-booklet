@@ -46,3 +46,8 @@ td button { white-space: nowrap; padding: 4px 10px; font-size: 0.88rem; }
 .coverage { margin: 8px 0 14px; }
 .coverage summary { cursor: pointer; font-weight: 600; }
 tr.muted td { color: var(--muted); }
+.units { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.unit { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; }
+.unit legend { font-weight: 600; padding: 0 6px; }
+.unit .check { margin: 4px 0; }
+button.small { padding: 1px 8px; font-size: 0.8rem; margin-left: 6px; }

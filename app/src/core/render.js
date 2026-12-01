@@ -25,7 +25,8 @@ function ukDate(d) {
 }
 
 /**
- * info: {display, prelimName, pupilLine: string|null, setLabel, extension, date: Date, crest: {bytes, type}|null}
+ * info: {display, prelimName, title, pupilLine: string|null, setLabel, extension, date: Date, crest: {bytes, type}|null}
+ *   title: manual booklets' title (e.g. a class name), shown in place of the prelim line
  * fonts: {regular, bold, italic} TTF bytes
  */
 export async function renderBooklet(layout, booklet, info, fonts, sources) {
@@ -98,7 +99,8 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     const centre = (s, t, size, font = F.r, color = INK) => text(p, s, (PAGE.W - font.widthOfTextAtSize(s, size)) / 2, t, size, font, color);
     centre(info.display, top, 28, F.b); top += 46;
     centre(info.extension ? 'Extension revision booklet' : 'Revision booklet', top, 20); top += 34;
-    if (info.prelimName) { centre(`Based on: ${info.prelimName}`, top, 13, F.r, MUTED); top += 70; } else top += 50;
+    if (info.title) { centre(fit(info.title, F.b, 16, CW), top, 16, F.b); top += 66; }
+    else if (info.prelimName) { centre(`Based on: ${info.prelimName}`, top, 13, F.r, MUTED); top += 70; } else top += 50;
     if (info.pupilLine) centre(fit(info.pupilLine, F.b, 16, CW), top, 16, F.b);
     else {
       const label = 'Name: ';

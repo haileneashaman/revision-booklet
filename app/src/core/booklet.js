@@ -38,6 +38,23 @@ export function planPupil(run, pupil, settings, code = null) {
   return { pupil, diagnosis: d, booklet: { sections }, code: settings.selectionMode === 'random' ? code : null };
 }
 
+/**
+ * Manual booklet (brief 10.9): chosen key areas, no pupil data. Sections follow course order.
+ * No prelim is involved, so no question is pushed back as "seen".
+ */
+export function planManual(pack, kaCodes, settings, code = null, title = '') {
+  const chosen = new Set(kaCodes);
+  const targets = pack.meta.key_areas.map((k) => k.code).filter((c) => chosen.has(c));
+  const kaName = new Map(pack.meta.key_areas.map((k) => [k.code, k.name]));
+  const sel = selectBooklet(pack.bank, targets, pack.current, new Set(), settings, code);
+  return {
+    pupil: null, title, manual: true,
+    diagnosis: { extension: false, targets, scores: {} },
+    booklet: { sections: sel.map((s) => ({ ...s, name: kaName.get(s.ka) || s.ka })) },
+    code: settings.selectionMode === 'random' ? code : null,
+  };
+}
+
 /** "Set 2" or "Random selection R-7K4Q": printed on the title page. */
 export function bookletLabel(plan, settings) {
   return plan.code ? `Random selection ${plan.code}` : `Set ${settings.set}`;
@@ -50,7 +67,8 @@ export async function buildPdf(display, plan, settings, fonts, sources, extra = 
   if (errors.length) throw new Error('Page-reference check failed:\n' + errors.join('\n'));
   const info = {
     display,
-    prelimName: settings.prelimName,
+    prelimName: plan.manual ? '' : settings.prelimName,
+    title: plan.title || '',
     pupilLine: settings.nameDisplay === 'name' && plan.pupil ? plan.pupil.name : null,
     setLabel: bookletLabel(plan, settings),
     extension: plan.diagnosis?.extension || false,

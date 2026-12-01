@@ -3,6 +3,7 @@
 import JSZip from 'jszip';
 import { buildPdf } from './booklet.js';
 import { SourceCache } from './render.js';
+import { renderSummary } from './summary.js';
 
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() || 'Pupil';
 
@@ -25,9 +26,10 @@ export function papersNeeded(plans) {
 }
 
 /**
- * job: {display, plans, settings, fonts, papers: {file: Uint8Array}, crest, date}
+ * job: {display, plans, settings, fonts, papers: {file: Uint8Array}, crest, date, summary?}
+ *   summary: the teacher-summary data except plans and failures; when present the summary PDF is added to the ZIP
  * onProgress(done, total, name); isCancelled() -> bool
- * Returns {zip: Uint8Array|null, made, failures: [{name, error}], cancelled}
+ * Returns {zip: Uint8Array|null, summary: Uint8Array|null, made, failures: [{name, error}], cancelled}
  */
 export async function runClass(job, onProgress = () => {}, isCancelled = () => false) {
   const sources = new SourceCache(async (f) => {
@@ -40,7 +42,7 @@ export async function runClass(job, onProgress = () => {}, isCancelled = () => f
   const failures = [];
   let made = 0;
   for (let i = 0; i < job.plans.length; i++) {
-    if (isCancelled()) return { zip: null, made, failures, cancelled: true };
+    if (isCancelled()) return { zip: null, summary: null, made, failures, cancelled: true };
     onProgress(i, job.plans.length, job.plans[i].pupil.name);
     try {
       const { bytes } = await buildPdf(job.display, job.plans[i], job.settings, job.fonts, sources,
@@ -56,6 +58,12 @@ export async function runClass(job, onProgress = () => {}, isCancelled = () => f
   if (failures.length) {
     zip.file('Booklets not made.txt', failures.map((f) => `${f.name}: ${f.error}`).join('\r\n'));
   }
+  let summary = null;
+  if (job.summary) {
+    onProgress(job.plans.length, job.plans.length, 'Teacher summary');
+    summary = await renderSummary({ ...job.summary, plans: job.plans, failures, crest: job.crest }, job.fonts);
+    zip.file('Teacher summary.pdf', summary, { binary: true, compression: 'STORE' });
+  }
   const out = await zip.generateAsync({ type: 'uint8array', compression: 'STORE' });
-  return { zip: out, made, failures, cancelled: false };
+  return { zip: out, summary, made, failures, cancelled: false };
 }
