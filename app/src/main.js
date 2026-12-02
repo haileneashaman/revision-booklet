@@ -5,7 +5,7 @@ import { loadPack } from './core/pack.js';
 import { readWorkbook, readPrelim } from './core/workbooks.js';
 import { parseForms } from './core/forms.js';
 import { notAssessable } from './core/diagnose.js';
-import { prepareRun, planPupil, planManual, buildPdf, DEFAULT_SETTINGS } from './core/booklet.js';
+import { prepareRun, planPupil, planManual, buildPdf, DEFAULT_SETTINGS, INCLUDE, included } from './core/booklet.js';
 import { SKILL_TYPES } from './core/select.js';
 import { newCode, parseCode, coverage } from './core/select.js';
 import { renderSummary } from './core/summary.js';
@@ -20,7 +20,7 @@ const app = document.getElementById('app');
 const S = {
   packs: [], packKey: null, pack: null, run: null, sources: null,
   prelim: null, prelimFile: '', formsBytes: null, formsFile: '', forms: null,
-  settings: store.loadSettings({ ...DEFAULT_SETTINGS, lastPack: null, manualKAs: [], manualTitle: '' }),
+  settings: { ...store.loadSettings({ ...DEFAULT_SETTINGS, lastPack: null, manualKAs: [], manualTitle: '' }), include: { ...INCLUDE } },
   mode: 'forms',                  // 'forms' | 'manual'
   manualCode: null, manualPlan: null,
   crest: null, plans: null, busy: '', error: '', note: '', cls: null,
@@ -365,6 +365,7 @@ function stepSettings() {
   const manual = S.mode === 'manual';
   if (manual ? !S.pack : !S.plans) return '';
   const s = S.settings;
+  const inc = included(s);
   const all = s.maxKAs === 'all';
   const pupilOnly = manual ? '' : `
       <label class="check"><input type="checkbox" data-set="prioritise" ${s.prioritise ? 'checked' : ''}> Prioritise key areas (marks lost × exam weight)</label>
@@ -394,11 +395,20 @@ function stepSettings() {
         <option value="name" ${s.nameDisplay === 'name' ? 'selected' : ''}>Pupil's name</option>
         <option value="blank" ${s.nameDisplay === 'blank' ? 'selected' : ''}>Blank "Name:" line</option></select></label>
       <label class="field">Prelim name on the title page <input type="text" value="${esc(s.prelimName)}" data-set="prelimName"></label>`}
-      <label class="field">Exam date (adds a revision plan) <input type="date" value="${esc(s.examDate)}" data-set="examDate"></label>
-      <label class="field">Revision sessions per week <input type="number" min="1" max="14" value="${esc(s.sessionsPerWeek)}" data-set="sessionsPerWeek" ${s.examDate ? '' : 'disabled'}></label>
+      <label class="field">Booklet title <input type="text" value="${esc(s.bookletTitle || '')}" placeholder="${esc(S.pack.meta.display_name)}" data-set="bookletTitle">
+        <span class="muted small">Printed on every title page. Leave blank for "${esc(S.pack.meta.display_name)}".</span></label>
+      <label class="field">Completion deadline (optional) <input type="date" value="${esc(s.examDate)}" data-set="examDate" ${inc.plan ? '' : 'disabled'}>
+        <span class="muted small">Leave blank for a plan of numbered weeks.</span></label>
+      <label class="field">Weeks in plan <input type="number" min="1" max="52" value="${esc(s.planWeeks ?? 6)}" data-set="planWeeks" ${inc.plan && !s.examDate ? '' : 'disabled'}>
+        <span class="muted small">Used only when there is no deadline.</span></label>
+      <label class="field">Revision sessions per week <input type="number" min="1" max="14" value="${esc(s.sessionsPerWeek)}" data-set="sessionsPerWeek" ${inc.plan ? '' : 'disabled'}></label>
       <label class="field">Holidays to skip, one per line (dd/mm/yyyy - dd/mm/yyyy)
-        <textarea rows="3" data-set="holidays" placeholder="13/02/2027 - 21/02/2027" ${s.examDate ? '' : 'disabled'}>${esc(s.holidays)}</textarea></label>
-      ${manual ? '' : `<label class="check"><input type="checkbox" data-set="appendices" ${s.appendices !== false ? 'checked' : ''}> Add skills guides (appendices) where a pupil lost 2+ marks on that skill</label>`}
+        <textarea rows="3" data-set="holidays" placeholder="13/02/2027 - 21/02/2027" ${inc.plan && s.examDate ? '' : 'disabled'}>${esc(s.holidays)}</textarea></label>
+      <div class="field">Include in booklet
+        ${[['checklist', 'Target checklist'], ['plan', 'Revision plan'], ['contents', 'Contents page'], ['mi', 'Marking instructions'],
+          ...(manual ? [] : [['appendices', 'Skills guides (where a pupil lost 2+ marks on that skill)']])]
+          .map(([k, n]) => `<label class="check"><input type="checkbox" data-set="include" value="${k}" ${inc[k] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}
+        <span class="muted small">The title page and questions are always included. These reset to all on when the page is reloaded.</span></div>
       <div class="field">School crest (PNG or JPG)
         <span class="row"><label class="button">${S.crest ? 'Change…' : 'Upload…'}<input type="file" accept="image/png,image/jpeg" data-act="crest" hidden></label>
         ${S.crest ? '<button class="quiet" data-act="removecrest">Remove crest</button>' : '<span class="muted">None</span>'}</span></div>
@@ -428,15 +438,15 @@ function coverageView(plans, seen, countLabel = 'Pupils targeting') {
 function planNotes(plans) {
   const out = [];
   const s = S.settings;
-  if (s.examDate) {
-    const { errors } = parseHolidays(s.holidays);
-    for (const e of errors) out.push(`<p class="warn">${esc(e)} That line is ignored.</p>`);
+  const inc = included(s);
+  if (inc.plan) {
+    if (s.examDate) for (const e of parseHolidays(s.holidays).errors) out.push(`<p class="warn">${esc(e)} That line is ignored.</p>`);
     const w = new Set(plans.flatMap((p) => p.studyPlan?.warnings || []));
     for (const x of w) out.push(`<p class="warn">Revision plan: ${esc(x)}</p>`);
     const weeks = plans[0]?.studyPlan?.weeks.length || 0;
-    if (weeks) out.push(`<p class="muted small">Each booklet includes a ${weeks}-week revision plan after the target checklist.</p>`);
+    if (weeks) out.push(`<p class="muted small">Each booklet includes a ${weeks}-week revision plan${s.examDate ? ' to the completion deadline' : ' (numbered weeks)'}.</p>`);
   }
-  if (S.mode !== 'manual' && s.appendices !== false) {
+  if (S.mode !== 'manual' && inc.appendices) {
     const miss = missingGuides(plans);
     if (miss.length) out.push(`<p class="muted small">Some pupils qualify for guides that are not in the pack yet (${esc(miss.join(', '))}). Their booklets are made without them; the teacher summary lists this.</p>`);
   }
@@ -551,7 +561,9 @@ app.addEventListener('change', (ev) => {
   else if (set === 'examDate') onSetting('examDate', parseDate(t.value) ? t.value : '');
   else if (set === 'sessionsPerWeek') onSetting('sessionsPerWeek', num(t.value, 1, 14, 3));
   else if (set === 'holidays') onSetting('holidays', t.value.slice(0, 2000));
-  else if (set === 'appendices') onSetting('appendices', t.checked);
+  else if (set === 'include') onSetting('include', { ...included(S.settings), [t.value]: t.checked });
+  else if (set === 'planWeeks') onSetting('planWeeks', num(t.value, 1, 52, 6));
+  else if (set === 'bookletTitle') onSetting('bookletTitle', t.value.slice(0, 80));
 });
 app.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-act]');

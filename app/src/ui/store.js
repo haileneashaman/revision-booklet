@@ -64,5 +64,6 @@ export function loadSettings(defaults) {
   } catch { return { ...defaults }; }
 }
 export function saveSettings(s) {
-  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); } catch { /* storage blocked: settings just won't persist */ }
+  const { include, ...kept } = s;                        // "Include in booklet" switches are not remembered (brief 11)
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(kept)); } catch { /* storage blocked: settings just won't persist */ }
 }

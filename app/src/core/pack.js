@@ -3,6 +3,8 @@
 import JSZip from 'jszip';
 import { readWorkbook, readMapping } from './workbooks.js';
 
+export const displayName = (name) => String(name || '').replace(/\s*\([^)]*\)/g, '').replace(/\s+/g, ' ').trim() || String(name || '');
+
 export async function loadPack(zipBytes) {
   const zip = await JSZip.loadAsync(zipBytes);
   const text = async (name) => {
@@ -11,6 +13,8 @@ export async function loadPack(zipBytes) {
     return f.async('string');
   };
   const meta = JSON.parse(await text('pack.json'));
+  // Display names drop bracketed notes: "Scientific skills (no single key area)" -> "Scientific skills" (brief 10.5)
+  for (const k of meta.key_areas || []) k.name = displayName(k.name);
   const crops = JSON.parse(await text('crops.json'));
   const mappingFile = zip.file('mapping.xlsx');
   if (!mappingFile) throw new Error('The pack is missing mapping.xlsx.');

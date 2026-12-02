@@ -5,7 +5,7 @@ import * as XLSX from 'xlsx';
 import { parseForms } from '../src/core/forms.js';
 import { diagnose, kaScores } from '../src/core/diagnose.js';
 import { poolOrder, selectSet, selectRandom, parseCode, newCode, coverage } from '../src/core/select.js';
-import { layoutBooklet, refText } from '../src/core/layout.js';
+import { layoutBooklet, checklistTables, refText } from '../src/core/layout.js';
 import { checkLayout } from '../src/core/check.js';
 import { classRanking, band } from '../src/core/summary.js';
 
@@ -175,6 +175,37 @@ test('Layout: packing, sections on new pages, long questions, page-reference che
   assert.deepEqual(qp.f, [6, 7, 8], 'a three-page question breaks only between source pages');
   assert.equal(L.index.sectionPage[1], 9, 'each section starts on a new page');
   assert.equal(refText([12]), 'Marking instructions: page 12');
-  assert.equal(refText([12, 13]), 'Marking instructions: pages 12–13');
-  assert.equal(refText([12, 14]), 'Marking instructions: pages 12 and 14');
+  assert.equal(refText([12, 13]), 'Marking instructions: pages 12 and 13');
+  assert.equal(refText([12, 13, 15]), 'Marking instructions: pages 12, 13 and 15');
+  assert.equal(L.index.checklistStart, 2);
+  assert.equal(L.index.contentsPage, 3, 'a short checklist fits on one page');
+  assert.deepEqual(L.index.qTop.f.n, 6, 'link target is the first page of the question');
+  assert.equal(L.index.miTop.a.n, L.index.miPage.a, 'MCQ answer row is a link target');
+});
+
+test('Layout: include switches and the checklist rows', () => {
+  const sections = [
+    { ka: 'CB1', name: 'One', mcq: [q('a', 'MCQ', 200), q('b', 'MCQ', 200)], written: [{ ...q('d', 'Written', 300), marks: 5, marksUsed: 4 }],
+      skills: [q('s1', 'MCQ', 100), { ...q('s2', 'Written', 200), marks: 3 }] },
+    { ka: 'MO1', name: 'Three', mcq: [], written: [], skills: [], empty: true },
+  ];
+  const t = checklistTables(sections);
+  assert.deepEqual(t[0].rows.map((r) => [r.k, r.max ?? null]), [['mcq', 2], ['q', 4], ['group', null], ['mcq', 1], ['q', 3]],
+    'one MCQ row, marks used for omitted parts, skills in context grouped');
+  assert.equal(t[0].total, 10);
+  assert.equal(t[1].rows[0].k, 'empty');
+  const none = layoutBooklet({ sections, include: { checklist: false, contents: false, mi: false } });
+  assert.equal(none.frontPages, 1, 'title page only');
+  assert.equal(none.index.sectionPage[0], 2);
+  assert.ok(none.pages.every((p) => p.kind === 'questions' && !p.refs.length), 'no marking instructions and no footers');
+  assert.deepEqual(checkLayout(none, { sections }), []);
+  // a long checklist runs over several pages and pushes the questions back
+  const many = Array.from({ length: 12 }, (_, i) => ({ ka: `K${i}`, name: `Area ${i}`, mcq: [q(`m${i}`, 'MCQ', 100)],
+    written: Array.from({ length: 6 }, (_, j) => q(`w${i}-${j}`, 'Written', 100)), skills: [] }));
+  const L = layoutBooklet({ sections: many });
+  assert.ok(L.index.checklistPages >= 3);
+  assert.equal(L.index.contentsPage, 2 + L.index.checklistPages);
+  assert.equal(L.index.sectionPage[0], L.index.contentsPage + 1);
+  for (const pg of L.index.checklist) for (const b of pg) assert.ok(b.top + b.h <= 40 + 745.89 + 0.01, 'checklist table runs past the margin');
+  assert.deepEqual(checkLayout(L, { sections: many }), []);
 });

@@ -109,15 +109,74 @@ export function paginatePlan(weeks) {
   return pages;
 }
 
+/** Target checklist (brief 10.5): one table per key area, a row per question (MCQs share one row). */
+export const CHECK = { firstTop: 88, nextTop: 38, title: 24, header: 18, row: 18, group: 16, total: 22, gap: 16 };
+const checkRowH = (r) => (r.k === 'group' ? CHECK.group : CHECK.row);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+export function checklistTables(sections) {
+  const mark = (q) => q.marksUsed ?? q.marks ?? 0;
+  return sections.map((sec, si) => {
+    const rows = [];
+    const add = (qs) => {
+      const m = qs.filter((q) => q.type === 'MCQ');
+      if (m.length) rows.push({ k: 'mcq', label: `Multiple choice (${plural(m.length, 'question')})`, max: m.length, q: m[0] });
+      for (const q of qs.filter((x) => x.type !== 'MCQ')) rows.push({ k: 'q', label: questionLabel(q), max: mark(q), q });
+    };
+    add([...sec.mcq, ...sec.written]);
+    if ((sec.skills || []).length) { rows.push({ k: 'group', label: SKILLS_HEADING }); add(sec.skills); }
+    if (!rows.length) rows.push({ k: 'empty', label: 'No further past paper questions for this key area.' });
+    return { si, name: sec.name, rows, total: rows.reduce((a, x) => a + (x.max || 0), 0) };
+  });
+}
+
+/** Checklist tables placed on pages. A table that does not fit moves to a new page; a very long one splits by rows. */
+export function paginateChecklist(tables) {
+  const pages = [];
+  let cur = [], top = PAGE.MT + CHECK.firstTop;
+  const bottom = PAGE.MT + CH;
+  const newPage = () => { pages.push(cur); cur = []; top = PAGE.MT + CHECK.nextTop; };
+  for (const t of tables) {
+    const full = CHECK.title + CHECK.header + t.rows.reduce((a, x) => a + checkRowH(x), 0) + CHECK.total;
+    if (top + full > bottom && cur.length) newPage();
+    let i = 0, first = true;
+    for (;;) {
+      const avail = bottom - top - CHECK.title - CHECK.header;
+      let h = 0, j = i;
+      while (j < t.rows.length && h + checkRowH(t.rows[j]) + (j === t.rows.length - 1 ? CHECK.total : 0) <= avail) { h += checkRowH(t.rows[j]); j++; }
+      if (j === i) {
+        if (cur.length) { newPage(); continue; }
+        h = checkRowH(t.rows[i]); j = i + 1;                       // never stall
+      }
+      const last = j >= t.rows.length;
+      const block = { si: t.si, name: t.name, rows: t.rows.slice(i, j), total: t.total, top, cont: !first, last,
+        h: CHECK.title + CHECK.header + h + (last ? CHECK.total : 0) };
+      cur.push(block);
+      top += block.h + CHECK.gap;
+      if (last) break;
+      newPage(); i = j; first = false;
+    }
+  }
+  if (cur.length) pages.push(cur);
+  return pages;
+}
+
 /**
- * Front matter: title (1), target checklist (2), revision plan (only with an exam date), contents.
- * booklet.studyPlan: {weeks} or null; booklet.appendices: [{title, pages}] added after the marking instructions.
+ * Front matter: title (1), then each part that is switched on: target checklist, revision plan, contents.
+ * booklet.include: {checklist, plan, contents, mi} (default all on).
+ * booklet.studyPlan: {weeks} or null; booklet.appendices: [{title, pages}] added at the end.
  */
 export function layoutBooklet(booklet) {
-  const planPages = booklet.studyPlan && booklet.studyPlan.weeks.length ? paginatePlan(booklet.studyPlan.weeks).length : 0;
-  const FRONT = 3 + planPages;
-  const index = { qPages: {}, miPage: {}, sectionPage: [], miSectionPage: [], miStart: null,
-    planStart: planPages ? 3 : null, planPages, contentsPage: 3 + planPages, appendixStart: [] };
+  const inc = { checklist: true, plan: true, contents: true, mi: true, ...(booklet.include || {}) };
+  const checklist = inc.checklist ? paginateChecklist(checklistTables(booklet.sections)) : [];
+  const planPages = inc.plan && booklet.studyPlan && booklet.studyPlan.weeks.length ? paginatePlan(booklet.studyPlan.weeks).length : 0;
+  let n = 2;
+  const checklistStart = checklist.length ? n : null; n += checklist.length;
+  const planStart = planPages ? n : null; n += planPages;
+  const contentsPage = inc.contents ? n : null; if (inc.contents) n++;
+  const FRONT = n - 1;
+  const index = { qPages: {}, miPage: {}, qTop: {}, miTop: {}, sectionPage: [], miSectionPage: [], miStart: null,
+    checklistStart, checklistPages: checklist.length, checklist, planStart, planPages, contentsPage, appendixStart: [], include: inc };
 
   // ---- questions ----
   const qp = new Pager(FRONT + 1, 'questions');
@@ -146,54 +205,63 @@ export function layoutBooklet(booklet) {
   });
 
   // ---- marking instructions ----
-  const mp = new Pager(qp.next, 'mi');
-  index.miStart = mp.page.n;
-  mp.place([{ t: 'title', text: 'Marking instructions', h: 34 }]);
-  booklet.sections.forEach((sec, si) => {
-    const heading = { t: 'heading', text: `Section ${si + 1} — ${sec.name}`, h: H.heading };
-    if (sec.empty) {
-      const p = mp.placeItem([[{ t: 'empty', text: 'No questions in this section.', h: H.empty }]], [heading]);
-      index.miSectionPage.push(p[0]);
-      return;
-    }
-    let keep = [heading];
-    const reserve = () => keep.reduce((a, o) => a + o.h, 0);
-    const placed = (p) => { if (keep.some((o) => o.t === 'heading')) index.miSectionPage.push(p); keep = []; };
-    const mcqTable = (qs) => {
-      const rows = qs.map((q) => ({ label: questionLabel(q), answer: q.mcqAnswer || '?', id: q.id }));
-      const table = { t: 'answers', rows, h: H.row * (rows.length + 1) + 6 };
-      const p = mp.placeItem([[{ t: 'sublabel', text: 'Multiple choice answers', h: H.label }, table]], keep);
-      for (const q of qs) index.miPage[q.id] = p[0];
-      placed(p[0]);
-    };
-    const writtenMI = (q) => {
-      const extra = [];
-      if (q.crop.omit_notes && q.crop.omit_notes.length) {
-        const used = q.marksUsed ?? q.marks;
-        extra.push({ t: 'note', text: `${q.crop.omit_notes.join(' ')} This question is worth ${used} mark${used === 1 ? '' : 's'} here.`, h: H.note });
+  const mp = inc.mi ? new Pager(qp.next, 'mi') : null;
+  if (mp) {
+    index.miStart = mp.page.n;
+    mp.place([{ t: 'title', text: 'Marking instructions', h: 34 }]);
+    booklet.sections.forEach((sec, si) => {
+      const heading = { t: 'heading', text: `Section ${si + 1} — ${sec.name}`, h: H.heading };
+      if (sec.empty) {
+        const p = mp.placeItem([[{ t: 'empty', text: 'No questions in this section.', h: H.empty }]], [heading]);
+        index.miSectionPage.push(p[0]);
+        return;
       }
-      const p = mp.placeItem(chunks(questionLabel(q), regionOps(q.crop.mi || []), extra, q.id, reserve()), keep);
-      index.miPage[q.id] = p[0];
-      placed(p[0]);
-    };
-    if (sec.mcq.length) mcqTable(sec.mcq);
-    sec.written.forEach(writtenMI);
-    const sk = sec.skills || [];
-    if (sk.length) {
-      keep.push({ t: 'subheading', text: SKILLS_HEADING, h: H.sub });
-      const skm = sk.filter((q) => q.type === 'MCQ');
-      if (skm.length) mcqTable(skm);
-      sk.filter((q) => q.type !== 'MCQ').forEach(writtenMI);
-    }
-  });
+      let keep = [heading];
+      const reserve = () => keep.reduce((a, o) => a + o.h, 0);
+      const placed = (p) => { if (keep.some((o) => o.t === 'heading')) index.miSectionPage.push(p); keep = []; };
+      const mcqTable = (qs) => {
+        const rows = qs.map((q) => ({ label: questionLabel(q), answer: q.mcqAnswer || '?', id: q.id }));
+        const table = { t: 'answers', rows, h: H.row * (rows.length + 1) + 6 };
+        const p = mp.placeItem([[{ t: 'sublabel', text: 'Multiple choice answers', h: H.label }, table]], keep);
+        for (const q of qs) index.miPage[q.id] = p[0];
+        placed(p[0]);
+      };
+      const writtenMI = (q) => {
+        const extra = [];
+        if (q.crop.omit_notes && q.crop.omit_notes.length) {
+          const used = q.marksUsed ?? q.marks;
+          extra.push({ t: 'note', text: `${q.crop.omit_notes.join(' ')} This question is worth ${used} mark${used === 1 ? '' : 's'} here.`, h: H.note });
+        }
+        const p = mp.placeItem(chunks(questionLabel(q), regionOps(q.crop.mi || []), extra, q.id, reserve()), keep);
+        index.miPage[q.id] = p[0];
+        placed(p[0]);
+      };
+      if (sec.mcq.length) mcqTable(sec.mcq);
+      sec.written.forEach(writtenMI);
+      const sk = sec.skills || [];
+      if (sk.length) {
+        keep.push({ t: 'subheading', text: SKILLS_HEADING, h: H.sub });
+        const skm = sk.filter((q) => q.type === 'MCQ');
+        if (skm.length) mcqTable(skm);
+        sk.filter((q) => q.type !== 'MCQ').forEach(writtenMI);
+      }
+    });
+
+  }
 
   // footer references: every MI page needed by the questions on a question page
-  for (const sec of booklet.sections) {
+  if (mp) for (const sec of booklet.sections) {
     for (const q of sectionQuestions(sec)) {
       for (const n of index.qPages[q.id]) qp.pages.find((p) => p.n === n).refs.add(index.miPage[q.id]);
     }
   }
-  const pages = [...qp.pages, ...mp.pages];
+  const pages = [...qp.pages, ...(mp ? mp.pages : [])];
+  // link targets: where each question's label sits, in the questions and in the marking instructions
+  for (const p of pages) for (const o of p.ops) {
+    const map = p.kind === 'questions' ? index.qTop : index.miTop;
+    if (o.t === 'label' && o.qid && !(o.qid in map)) map[o.qid] = { n: p.n, y: o.y };
+    if (o.t === 'answers') o.rows.forEach((r, i) => { if (!(r.id in index.miTop)) index.miTop[r.id] = { n: p.n, y: o.y + H.row * (i + 1) }; });
+  }
   if (pages.some((p) => !p.ops.length)) throw new Error('Layout produced an empty page.');
   for (const p of pages) p.refs = [...p.refs].sort((a, b) => a - b);
   const total = pages.length ? pages[pages.length - 1].n : FRONT;
@@ -202,10 +270,15 @@ export function layoutBooklet(booklet) {
   return { frontPages: FRONT, pages, index, total, grandTotal: next - 1 };
 }
 
-export function refText(refs) {
-  if (!refs.length) return '';
-  if (refs.length === 1) return `Marking instructions: page ${refs[0]}`;
-  const contiguous = refs[refs.length - 1] - refs[0] === refs.length - 1;
-  if (contiguous) return `Marking instructions: pages ${refs[0]}–${refs[refs.length - 1]}`;
-  return `Marking instructions: pages ${refs.slice(0, -1).join(', ')} and ${refs[refs.length - 1]}`;
+/** Footer pieces: text, with each page number as its own piece so it can be a link. */
+export function refParts(refs) {
+  if (!refs.length) return [];
+  if (refs.length === 1) return [{ s: 'Marking instructions: page ' }, { s: String(refs[0]), n: refs[0] }];
+  const out = [{ s: 'Marking instructions: pages ' }];
+  refs.forEach((n, i) => {
+    if (i) out.push({ s: i === refs.length - 1 ? ' and ' : ', ' });
+    out.push({ s: String(n), n });
+  });
+  return out;
 }
+export const refText = (refs) => refParts(refs).map((x) => x.s).join('');

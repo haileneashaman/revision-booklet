@@ -150,6 +150,15 @@ export function selectRandom(groups, code, ka, nMcq, nWritten, extraER = true) {
   return finish(block(left, nMcq, nWritten, extraER), nMcq, nWritten);
 }
 
+/**
+ * Print order within a group (brief 10.5): newest paper first, the specimen between 2018 and 2017,
+ * then by section and question number. Selection order is not affected.
+ */
+export function printOrder(qs) {
+  const year = (q) => (q.sheet === 'Specimen' ? 2017.5 : Number(q.sheet) || 0);
+  return [...qs].sort((a, b) => year(b) - year(a) || a.section - b.section || a.number - b.number);
+}
+
 // ---- skills in context ----
 
 const byType = (qs) => [...qs.filter((q) => q.type === 'MCQ'), ...qs.filter((q) => q.type !== 'MCQ')];

@@ -171,8 +171,9 @@ test('revision plan and appendix guides: pages, contents and checks', opts, asyn
     [['C', 'calculations.pdf'], ['E', null], ['DG', 'data_and_graphs.pdf'], ['X', null]]);
   assert.equal(plan.studyPlan.weeks.length, 16);
   const { bytes, layout } = await buildPdf(pack.meta.display_name, plan, s, FONTS, new SourceCache(pack.paper), { appendixBytes });
-  assert.equal(layout.index.planStart, 3);
-  assert.equal(layout.frontPages, 3 + layout.index.planPages);
+  assert.equal(layout.index.checklistStart, 2);
+  assert.equal(layout.index.planStart, 2 + layout.index.checklistPages, 'plan follows the checklist');
+  assert.equal(layout.frontPages, 2 + layout.index.checklistPages + layout.index.planPages);
   assert.equal(layout.index.contentsPage, layout.frontPages);
   assert.deepEqual(layout.index.appendixStart, [layout.total + 1, layout.total + 3], 'guides follow the marking instructions');
   const out = await PDFDocument.load(bytes);
@@ -183,5 +184,41 @@ test('renders a booklet PDF', opts, async () => {
   const plan = planPupil(run, pupil('golden03'), DEFAULT_SETTINGS);
   const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
   assert.ok(bytes.length > 100000);
-  assert.equal(layout.total, 32);
+  assert.equal(layout.index.planPages, 1, 'a generic 6-week plan is on by default');
+  assert.equal(layout.total, 33);
+  const { PDFDocument, PDFName } = await import('pdf-lib');
+  const pdf = await PDFDocument.load(bytes);
+  const annots = pdf.getPages().map((p) => p.node.Annots()?.size() || 0);
+  assert.ok(annots[layout.index.contentsPage - 1] >= 6, 'contents entries are links');
+  assert.ok(annots[layout.index.sectionPage[0] - 1] >= 1, 'question footers are links');
+  assert.ok(annots[layout.index.miStart - 1] >= 1, 'back-to-question links');
+  // every link lands on a page in this document
+  const refs = new Set(pdf.getPages().map((p) => p.ref.toString()));
+  for (const p of pdf.getPages()) for (const a of p.node.Annots()?.asArray() || []) {
+    const dest = pdf.context.lookup(a).lookup(PDFName.of('Dest'));
+    assert.ok(refs.has(dest.get(0).toString()), 'link points outside the booklet');
+  }
+});
+
+test('booklet title, include switches and no generated date', opts, async () => {
+  const plan = planPupil(run, pupil('golden03'), DEFAULT_SETTINGS);
+  const s = { ...DEFAULT_SETTINGS, bookletTitle: 'S4 Biology Easter revision', include: { checklist: false, plan: false, contents: false, mi: false, appendices: false } };
+  const plain = planPupil(run, pupil('golden03'), s);
+  assert.equal(plain.studyPlan, null);
+  const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plain, s, FONTS, new SourceCache(run.pack.paper));
+  assert.equal(layout.frontPages, 1);
+  assert.equal(layout.index.miStart, null);
+  assert.ok(layout.pages.every((p) => p.kind === 'questions'));
+  assert.ok(plan.booklet.sections.every((sec) => !/\(/.test(sec.name)));
+  assert.ok(!run.pack.meta.key_areas.some((k) => /\(/.test(k.name)), 'bracketed notes dropped from key area names');
+});
+
+test('print order: each group newest paper first, specimen between 2018 and 2017', opts, () => {
+  const year = (q) => (q.sheet === 'Specimen' ? 2017.5 : Number(q.sheet));
+  for (const p of klass.pupils.slice(0, 10)) for (const set of [1, 3]) {
+    for (const sec of planPupil(run, p, { ...DEFAULT_SETTINGS, set }).booklet.sections) {
+      for (const g of [sec.mcq, sec.written, sec.skills.filter((q) => q.type === 'MCQ'), sec.skills.filter((q) => q.type !== 'MCQ')])
+        for (let i = 1; i < g.length; i++) assert.ok(year(g[i - 1]) >= year(g[i]), `${sec.ka}: ${g[i - 1].id} before ${g[i].id}`);
+    }
+  }
 });

@@ -1,7 +1,8 @@
-// Study plan (brief section 10.8): one row per week from the week of generation to the exam.
+// Study plan (brief section 10.8).
+// - with a completion deadline: one row per week from the week of generation to the deadline
+// - without one: a generic plan, Week 1, Week 2, ... (opts.weeks rows, no holidays)
 // - target key areas in booklet order share the weeks in proportion to marks lost
 // - each target key area is revisited once in a later week
-// - the final 2 weeks before the exam are timed past paper practice
 // - holiday weeks are shown but get no work
 // Dates are handled as local calendar days (no times).
 
@@ -76,27 +77,28 @@ function apportion(total, weights, min = 1) {
 
 /**
  * sections: [{ka, name, lost}] in booklet order (lost = marks lost; equal weights when all 0)
- * opts: {examDate: Date, holidays: [{start, end}], sessionsPerWeek, today: Date}
- * Returns {weeks: [{start, holiday, practice, items: [{section, ka, name, sessions, revisit}]}], warnings}
+ * opts: {deadline: Date|null, holidays: [{start, end}], sessionsPerWeek, weeks (generic plan length), today: Date}
+ * Returns {deadline, weeks: [{start: Date|null, n, holiday, items: [{section, ka, name, sessions, revisit}]}], warnings}
  */
 export function buildStudyPlan(sections, opts) {
   const warnings = [];
   const spw = Math.max(1, Math.min(14, Math.round(opts.sessionsPerWeek || 3)));
-  const first = monday(opts.today || new Date());
-  const exam = day(opts.examDate);
-  if (!(exam > first)) return { weeks: [], warnings: ['The exam date is not after this week, so there is no study plan.'] };
-
   const weeks = [];
-  for (let m = first; m < exam; m = addDays(m, 7)) {
-    weeks.push({ start: m, holiday: holidayWeek(m, opts.holidays || []), practice: false, items: [] });
-    if (weeks.length > 104) break;
+  const deadline = opts.deadline ? day(opts.deadline) : null;
+  if (deadline) {
+    const first = monday(opts.today || new Date());
+    if (!(deadline >= first)) return { deadline, weeks: [], warnings: ['The completion deadline is before this week, so there is no revision plan.'] };
+    for (let m = first; m <= deadline; m = addDays(m, 7)) {
+      weeks.push({ start: m, n: weeks.length + 1, holiday: holidayWeek(m, opts.holidays || []), items: [] });
+      if (weeks.length > 104) break;
+    }
+  } else {
+    const n = Math.max(1, Math.min(52, Math.round(opts.weeks || 6)));
+    for (let i = 1; i <= n; i++) weeks.push({ start: null, n: i, holiday: false, items: [] });
   }
-  const working = weeks.filter((w) => !w.holiday);
-  const practice = working.slice(-2);
-  for (const w of practice) w.practice = true;
-  const study = working.slice(0, Math.max(0, working.length - 2));
-  if (!sections.length) return { weeks, warnings };
-  if (!study.length) { warnings.push('There are no weeks left before the final 2 weeks of practice.'); return { weeks, warnings }; }
+  const study = weeks.filter((w) => !w.holiday);
+  if (!sections.length) return { deadline, weeks, warnings };
+  if (!study.length) { warnings.push('Every week before the deadline is a holiday.'); return { deadline, weeks, warnings }; }
 
   // sessions: one revisit each, then the rest shared by marks lost
   const total = study.length * spw;
@@ -129,7 +131,7 @@ export function buildStudyPlan(sections, opts) {
     item.sessions++;
   }
   for (const w of study) w.items.sort((a, b) => a.revisit - b.revisit || a.section - b.section);
-  return { weeks, warnings };
+  return { deadline, weeks, warnings };
 }
 
 export const ukShortDate = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });

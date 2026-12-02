@@ -8,17 +8,23 @@ export function checkLayout(layout, booklet) {
   const byN = new Map(layout.pages.map((p) => [p.n, p]));
   const hasLabel = (p, id) => p.ops.some((o) => (o.t === 'label' && o.qid === id) || (o.t === 'answers' && o.rows.some((r) => r.id === id)));
 
+  const mi = layout.index.include?.mi !== false;
   booklet.sections.forEach((sec, si) => {
     const want = `Section ${si + 1} — ${sec.name}`;
     const sp = byN.get(layout.index.sectionPage[si]);
     if (!sp || sp.kind !== 'questions' || !sp.ops.some((o) => o.t === 'heading' && o.text === want))
       errors.push(`Contents: "${want}" does not point at its first question page.`);
     const mp = byN.get(layout.index.miSectionPage[si]);
-    if (!mp || mp.kind !== 'mi' || !mp.ops.some((o) => o.t === 'heading' && o.text === want))
+    if (mi && (!mp || mp.kind !== 'mi' || !mp.ops.some((o) => o.t === 'heading' && o.text === want)))
       errors.push(`Contents: marking instructions for "${want}" do not point at the right page.`);
+    if (!mi && layout.pages.some((p) => p.kind === 'mi' || p.refs.length)) errors.push('Marking instructions are switched off but still appear.');
 
     for (const q of sectionQuestions(sec)) {
+      const qt = layout.index.qTop[q.id];
+      if (!qt || qt.n !== (layout.index.qPages[q.id] || [])[0]) errors.push(`${q.id}: link target in the questions is wrong.`);
+      if (!mi) { if (!(layout.index.qPages[q.id] || []).length) errors.push(`${q.id}: not placed in the questions.`); continue; }
       const target = layout.index.miPage[q.id];
+      if (layout.index.miTop[q.id]?.n !== target) errors.push(`${q.id}: link target in the marking instructions is wrong.`);
       const tp = byN.get(target);
       if (!tp || tp.kind !== 'mi' || !hasLabel(tp, q.id)) errors.push(`${q.id}: marking instructions are not on page ${target}.`);
       const qpages = layout.index.qPages[q.id] || [];
@@ -39,6 +45,6 @@ export function checkLayout(layout, booklet) {
   }
   // every page number is used exactly once, in order
   layout.pages.forEach((p, i) => { if (p.n !== layout.frontPages + 1 + i) errors.push(`Page numbering breaks at page ${p.n}.`); });
-  if (layout.index.miStart !== layout.pages.find((p) => p.kind === 'mi')?.n) errors.push('Contents: marking instructions start page is wrong.');
+  if (mi && layout.index.miStart !== layout.pages.find((p) => p.kind === 'mi')?.n) errors.push('Contents: marking instructions start page is wrong.');
   return errors;
 }
