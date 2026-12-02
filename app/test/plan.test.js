@@ -1,0 +1,75 @@
+// Study plan and appendix guide tests (synthetic data).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildStudyPlan, parseHolidays, parseDate } from '../src/core/plan.js';
+import { pupilGuides, guideLosses } from '../src/core/guides.js';
+
+const d = (s) => parseDate(s);
+const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+
+test('Holidays: UK dates, ranges, single days and errors', () => {
+  const r = parseHolidays('13/02/2027 - 21/02/2027\n01/04/27 to 16/04/27\n\n05/05/2027\n31/02/2027 - 01/03/2027\n10/03/2027 - 01/03/2027');
+  assert.equal(r.ranges.length, 3);
+  assert.equal(iso(r.ranges[1].start), '2027-04-01');
+  assert.equal(iso(r.ranges[2].end), '2027-05-05');
+  assert.equal(r.errors.length, 2, 'an impossible date and a backwards range');
+});
+
+test('Study plan: weeks, holidays, final practice, proportional sessions, revisits later', () => {
+  const sections = [{ ka: 'MO2', name: 'Control', lost: 8 }, { ka: 'CB4', name: 'Proteins', lost: 4 }, { ka: 'SK', name: 'Skills', lost: 4 }];
+  const p = buildStudyPlan(sections, {
+    today: d('2027-01-20'),                       // a Wednesday: plan starts Monday 18 Jan
+    examDate: d('2027-05-04'),
+    holidays: parseHolidays('13/02/2027 - 21/02/2027\n03/04/2027 - 18/04/2027').ranges,
+    sessionsPerWeek: 3,
+  });
+  assert.deepEqual(p.warnings, []);
+  const w = p.weeks;
+  assert.equal(iso(w[0].start), '2027-01-18');
+  assert.equal(iso(w.at(-1).start), '2027-05-03', 'the exam week is included');
+  assert.deepEqual(w.filter((x) => x.holiday).map((x) => iso(x.start)), ['2027-02-15', '2027-04-05', '2027-04-12']);
+  assert.deepEqual(w.filter((x) => x.practice).map((x) => iso(x.start)), ['2027-04-26', '2027-05-03'], 'final 2 working weeks');
+  const study = w.filter((x) => !x.holiday && !x.practice);
+  assert.equal(study.length, 11);
+  for (const x of study) assert.equal(x.items.reduce((a, i) => a + i.sessions, 0), 3, 'three sessions every study week');
+  const total = (ka, revisit) => study.flatMap((x) => x.items).filter((i) => i.ka === ka && i.revisit === revisit).reduce((a, i) => a + i.sessions, 0);
+  assert.deepEqual([total('MO2', false), total('CB4', false), total('SK', false)], [15, 8, 7], '30 main sessions shared 8:4:4');
+  for (const ka of ['MO2', 'CB4', 'SK']) {
+    assert.equal(total(ka, true), 1, `${ka} revisited once`);
+    const lastMain = Math.max(...study.map((x, i) => (x.items.some((it) => it.ka === ka && !it.revisit) ? i : -1)));
+    const rev = study.findIndex((x) => x.items.some((it) => it.ka === ka && it.revisit));
+    assert.ok(rev > lastMain, `${ka} revisit comes in a later week`);
+  }
+  assert.ok(w.filter((x) => x.holiday || x.practice).every((x) => !x.items.length));
+});
+
+test('Study plan: equal shares when nothing was lost, short runs and past exams', () => {
+  const eq = buildStudyPlan([{ ka: 'A', lost: 0 }, { ka: 'B', lost: 0 }], { today: d('2027-03-01'), examDate: d('2027-04-26'), holidays: [], sessionsPerWeek: 2 });
+  const s = (ka) => eq.weeks.flatMap((x) => x.items).filter((i) => i.ka === ka && !i.revisit).reduce((a, i) => a + i.sessions, 0);
+  assert.equal(s('A'), s('B'));
+  const short = buildStudyPlan([{ ka: 'A', lost: 3 }, { ka: 'B', lost: 1 }, { ka: 'C', lost: 1 }], { today: d('2027-04-05'), examDate: d('2027-04-28'), holidays: [], sessionsPerWeek: 2 });
+  assert.equal(short.weeks.length, 4);
+  assert.match(short.warnings.join(' '), /not enough time/);
+  assert.match(buildStudyPlan([{ ka: 'A', lost: 1 }], { today: d('2027-05-10'), examDate: d('2027-05-04'), holidays: [] }).warnings[0], /not after this week/);
+});
+
+const PRELIM = [
+  { id: 'q1', marks: 2, skills: ['C'] },
+  { id: 'q2', marks: 3, skills: ['K', 'C'] },
+  { id: 'q3', marks: 2, skills: ['D', 'G'] },
+  { id: 'q4', marks: 2, skills: ['G'] },
+  { id: 'q5', marks: 4, skills: ['X'] },
+  { id: 'q6', marks: 3, skills: ['E'] },
+];
+
+test('Guides: 2+ marks lost on a skill, D and G together, blanks ignored, missing PDFs flagged', () => {
+  const pupil = { scores: { q1: 1, q2: 2, q3: 1, q4: 1, q5: 3, q6: null } };
+  assert.deepEqual(guideLosses(pupil, PRELIM), { C: 2, E: 0, DG: 2, X: 1 });
+  const g = pupilGuides(pupil, PRELIM, { C: 'calculations.pdf', D: 'data_and_graphs.pdf', G: 'data_and_graphs.pdf' });
+  assert.deepEqual(g, [
+    { key: 'C', title: 'Calculations guide', file: 'calculations.pdf' },
+    { key: 'DG', title: 'Data and graphs guide', file: 'data_and_graphs.pdf' },
+  ]);
+  const none = pupilGuides(pupil, PRELIM, {});
+  assert.deepEqual(none.map((x) => x.file), [null, null], 'qualifies, but the pack has no PDFs yet');
+});

@@ -3,7 +3,8 @@
 // then the crop's masks are painted white over page furniture.
 import { PDFDocument, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { PAGE, CW, refText } from './layout.js';
+import { PAGE, CW, CH, refText, paginatePlan, planRowHeight, PLAN } from './layout.js';
+import { ukShortDate } from './plan.js';
 
 const INK = rgb(0.11, 0.11, 0.1);
 const MUTED = rgb(0.4, 0.4, 0.37);
@@ -25,7 +26,8 @@ function ukDate(d) {
 }
 
 /**
- * info: {display, prelimName, title, pupilLine: string|null, setLabel, extension, date: Date, crest: {bytes, type}|null}
+ * info: {display, prelimName, title, pupilLine: string|null, setLabel, extension, date: Date, crest: {bytes, type}|null,
+ *        examDate: Date|null, sessionsPerWeek, appendixBytes: {file: Uint8Array}}
  *   title: manual booklets' title (e.g. a class name), shown in place of the prelim line
  * fonts: {regular, bold, italic} TTF bytes
  */
@@ -141,21 +143,71 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     text(p, 'Confidence: circle 1 to 4. 1 = not confident, 4 = very confident.', PAGE.ML, top + 14, 10, F.r, MUTED);
   }
 
+  // ---- revision plan ----
+  if (layout.index.planPages) {
+    const pages = paginatePlan(booklet.studyPlan.weeks);
+    const cols = [{ t: 'Week beginning', w: 104 }, { t: 'What to revise', w: CW - 104 - 56 }, { t: 'Done', w: 56 }];
+    pages.forEach((weeks, pi) => {
+      const p = doc.addPage([PAGE.W, PAGE.H]);
+      let top = PAGE.MT;
+      if (pi === 0) {
+        text(p, 'Revision plan', PAGE.ML, top, 20, F.b);
+        const spw = info.sessionsPerWeek;
+        text(p, fit(`Your exam is on ${ukShortDate(info.examDate)}. Aim for ${spw} revision session${spw === 1 ? '' : 's'} a week. Tick each week when it is done.`, F.r, 10.5, CW),
+          PAGE.ML, top + 32, 10.5, F.r, MUTED);
+        text(p, fit('Each session uses questions from the section named. "Revisit" means go back over it once more.', F.r, 10.5, CW), PAGE.ML, top + 48, 10.5, F.r, MUTED);
+        top += PLAN.firstTop - 20;
+      } else { text(p, 'Revision plan (continued)', PAGE.ML, top, 15, F.b); top += PLAN.nextTop - 20; }
+      // header
+      let x = PAGE.ML;
+      p.drawRectangle({ x, y: Y(top + 20), width: CW, height: 20, color: FILL });
+      for (const c of cols) { text(p, c.t, x + 6, top + 5, 10, F.b); x += c.w; }
+      top += 20;
+      for (const w of weeks) {
+        const h = planRowHeight(w);
+        if (w.holiday) p.drawRectangle({ x: PAGE.ML, y: Y(top + h), width: CW, height: h, color: FILL });
+        x = PAGE.ML;
+        for (const c of cols) { p.drawRectangle({ x, y: Y(top + h), width: c.w, height: h, borderColor: RULE, borderWidth: 0.7 }); x += c.w; }
+        text(p, ukShortDate(w.start), PAGE.ML + 6, top + 6, 10, F.b);
+        const wx = PAGE.ML + cols[0].w + 6, ww = cols[1].w - 12;
+        if (w.holiday) text(p, 'Holiday', wx, top + 6, 10, F.i, MUTED);
+        else if (w.practice) text(p, fit('Timed practice: a full past paper, then mark it.', F.r, 10, ww), wx, top + 6, 10);
+        else if (!w.items.length) text(p, 'Catch up on anything not finished.', wx, top + 6, 10, F.i, MUTED);
+        else w.items.forEach((it, k) => {
+          const s = `Section ${it.section} — ${it.name}: ${it.sessions} session${it.sessions === 1 ? '' : 's'}${it.revisit ? ' (revisit)' : ''}`;
+          text(p, fit(s, it.revisit ? F.i : F.r, 10, ww), wx, top + 6 + k * PLAN.rowLine, 10, it.revisit ? F.i : F.r);
+        });
+        if (!w.holiday) p.drawRectangle({ x: PAGE.ML + cols[0].w + cols[1].w + cols[2].w / 2 - 6, y: Y(top + 6 + 12), width: 12, height: 12, borderColor: INK, borderWidth: 0.8 });
+        top += h;
+      }
+    });
+  }
+
   // ---- contents ----
   {
     const p = doc.addPage([PAGE.W, PAGE.H]);
     text(p, 'Contents', PAGE.ML, PAGE.MT, 20, F.b);
     let top = PAGE.MT + 44;
+    const apps = booklet.appendices || [];
+    const nLines = 1 + (layout.index.planPages ? 1 : 0) + 2 * booklet.sections.length + 1 + (apps.length ? apps.length + 1 : 0);
+    const lh = Math.min(20, (CH - 44 - 24) / nLines);          // squeeze when there are many key areas
+    const fs = lh < 15 ? 9.5 : 11;
     const line = (s, n, indent = 0, font = F.r) => {
-      text(p, fit(s, font, 11, CW - 60 - indent), PAGE.ML + indent, top, 11, font);
-      textRight(p, String(n), PAGE.W - PAGE.MR, top, 11, font);
-      top += 20;
+      text(p, fit(s, font, fs, CW - 60 - indent), PAGE.ML + indent, top, fs, font);
+      textRight(p, String(n), PAGE.W - PAGE.MR, top, fs, font);
+      top += lh;
     };
     line('Target checklist', 2);
+    if (layout.index.planPages) line('Revision plan', layout.index.planStart);
     booklet.sections.forEach((s, i) => line(`Section ${i + 1} — ${s.name}`, layout.index.sectionPage[i]));
-    top += 8;
+    top += Math.min(8, lh / 2);
     line('Marking instructions', layout.index.miStart, 0, F.b);
     booklet.sections.forEach((s, i) => line(`Section ${i + 1} — ${s.name}`, layout.index.miSectionPage[i], 14));
+    if (apps.length) {
+      top += Math.min(8, lh / 2);
+      line('Appendices', layout.index.appendixStart[0], 0, F.b);
+      apps.forEach((a, i) => line(a.title, layout.index.appendixStart[i], 14));
+    }
   }
 
   // ---- questions and marking instructions ----
@@ -190,6 +242,12 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     const ref = refText(pg.refs);
     if (ref) text(p, ref, PAGE.ML, PAGE.H - 34, 9.5, F.b);
     textRight(p, `Page ${pg.n}`, PAGE.W - PAGE.MR, PAGE.H - 34, 9.5, F.r, MUTED);
+  }
+  // ---- appendix guides (the teacher's own PDFs, added as they are) ----
+  for (const a of booklet.appendices || []) {
+    const src = await PDFDocument.load(info.appendixBytes[a.file]);
+    const pages = await doc.copyPages(src, src.getPageIndices());
+    pages.forEach((pg) => doc.addPage(pg));
   }
   return doc.save();
 }

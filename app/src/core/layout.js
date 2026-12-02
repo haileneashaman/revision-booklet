@@ -90,9 +90,30 @@ class Pager {
  * booklet: {sections: [{ka, name, mcq: [q], written: [q], empty}], ...}
  * Front matter takes pages 1-3 (title, target checklist, contents).
  */
+/** Revision plan rows split into pages. Row height grows with the number of key areas in a week. */
+export const PLAN = { rowBase: 12, rowLine: 13, firstTop: 92, nextTop: 50 };
+export function planRowHeight(w) { return PLAN.rowBase + PLAN.rowLine * Math.max(1, w.items.length); }
+export function paginatePlan(weeks) {
+  const pages = [];
+  let cur = [], room = CH - PLAN.firstTop + PAGE.MT - 24;
+  for (const w of weeks) {
+    const h = planRowHeight(w);
+    if (cur.length && h > room) { pages.push(cur); cur = []; room = CH - PLAN.nextTop + PAGE.MT - 24; }
+    cur.push(w); room -= h;
+  }
+  if (cur.length) pages.push(cur);
+  return pages;
+}
+
+/**
+ * Front matter: title (1), target checklist (2), revision plan (only with an exam date), contents.
+ * booklet.studyPlan: {weeks} or null; booklet.appendices: [{title, pages}] added after the marking instructions.
+ */
 export function layoutBooklet(booklet) {
-  const FRONT = 3;
-  const index = { qPages: {}, miPage: {}, sectionPage: [], miSectionPage: [], miStart: null };
+  const planPages = booklet.studyPlan && booklet.studyPlan.weeks.length ? paginatePlan(booklet.studyPlan.weeks).length : 0;
+  const FRONT = 3 + planPages;
+  const index = { qPages: {}, miPage: {}, sectionPage: [], miSectionPage: [], miStart: null,
+    planStart: planPages ? 3 : null, planPages, contentsPage: 3 + planPages, appendixStart: [] };
 
   // ---- questions ----
   const qp = new Pager(FRONT + 1, 'questions');
@@ -156,7 +177,10 @@ export function layoutBooklet(booklet) {
   const pages = [...qp.pages, ...mp.pages];
   if (pages.some((p) => !p.ops.length)) throw new Error('Layout produced an empty page.');
   for (const p of pages) p.refs = [...p.refs].sort((a, b) => a - b);
-  return { frontPages: FRONT, pages, index, total: pages.length ? pages[pages.length - 1].n : FRONT };
+  const total = pages.length ? pages[pages.length - 1].n : FRONT;
+  let next = total + 1;
+  for (const a of booklet.appendices || []) { index.appendixStart.push(next); next += a.pages; }
+  return { frontPages: FRONT, pages, index, total, grandTotal: next - 1 };
 }
 
 export function refText(refs) {

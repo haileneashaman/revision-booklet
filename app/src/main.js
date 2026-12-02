@@ -8,6 +8,7 @@ import { notAssessable } from './core/diagnose.js';
 import { prepareRun, planPupil, planManual, buildPdf, DEFAULT_SETTINGS } from './core/booklet.js';
 import { newCode, parseCode, coverage } from './core/select.js';
 import { renderSummary } from './core/summary.js';
+import { parseDate, parseHolidays } from './core/plan.js';
 import { SourceCache } from './core/render.js';
 import { loadFonts } from './ui/fonts.js';
 import * as store from './ui/store.js';
@@ -98,6 +99,23 @@ function applyMapping(form) {
   afterData(); render();
 }
 
+/** Bytes of every guide PDF these plans need that is in the pack. */
+async function appendixBytes(plans) {
+  const out = {};
+  for (const p of plans) for (const g of p.guides || []) {
+    if (g.file && !(g.file in out)) out[g.file] = await S.pack.appendix(g.file);
+  }
+  for (const k of Object.keys(out)) if (!out[k]) delete out[k];
+  return out;
+}
+
+/** Guides some pupils qualify for but the pack has no PDF for yet. */
+function missingGuides(plans) {
+  const m = new Set();
+  for (const p of plans) for (const g of p.guides || []) if (!g.file) m.add(g.title);
+  return [...m];
+}
+
 function cryptoRandom() {
   const a = new Uint32Array(1);
   crypto.getRandomValues(a);
@@ -170,6 +188,7 @@ async function generateAll() {
     const papers = {};
     for (const f of papersNeeded(S.plans)) papers[f] = await S.pack.paper(f);
     const job = { display: S.pack.meta.display_name, plans: S.plans, settings: { ...S.settings }, fonts, papers,
+      appendices: await appendixBytes(S.plans),
       crest: S.crest, date: Date.now(), summary: summaryData() };
     const progress = (done, total, name) => { if (S.cls) { S.cls.done = done; S.cls.name = name; renderProgress(); } };
     let res;
@@ -209,6 +228,7 @@ function summaryData() {
     keyAreas: S.pack.meta.key_areas, notAssessable: notAssessable(S.prelim.rows, S.pack.meta.key_areas),
     prelim: S.prelim.rows, weights: S.run.weights,
     issues: { duplicates: S.forms.duplicates, unmatchedColumns: S.forms.unmatchedColumns, unmatchedRows: S.forms.unmatchedRows, warnings: S.forms.warnings },
+    missingAppendices: missingGuides(S.plans),
     coverage: S.pack.meta.key_areas.map((k) => ({ code: k.code, name: k.name,
       ...coverage(S.pack.bank, k.code, S.pack.current, S.run.seen, S.settings.mcqPerKA, S.settings.writtenPerKA, S.settings.extraER !== false) })),
   };
@@ -254,7 +274,8 @@ async function generate(i) {
   setBusy(`Making ${plan.pupil.name}'s booklet…`);
   try {
     const fonts = await loadFonts();
-    const { bytes } = await buildPdf(S.pack.meta.display_name, plan, S.settings, fonts, S.sources, { crest: S.crest });
+    const { bytes } = await buildPdf(S.pack.meta.display_name, plan, S.settings, fonts, S.sources,
+      { crest: S.crest, appendixBytes: await appendixBytes([plan]) });
     download(bytes, safeName(`${plan.pupil.name} - ${S.pack.meta.display_name} - ${plan.code || `Set ${S.settings.set}`}.pdf`), 'application/pdf');
   } catch (e) { return fail(e); }
   S.busy = ''; render();
@@ -367,6 +388,11 @@ function stepSettings() {
         <option value="name" ${s.nameDisplay === 'name' ? 'selected' : ''}>Pupil's name</option>
         <option value="blank" ${s.nameDisplay === 'blank' ? 'selected' : ''}>Blank "Name:" line</option></select></label>
       <label class="field">Prelim name on the title page <input type="text" value="${esc(s.prelimName)}" data-set="prelimName"></label>`}
+      <label class="field">Exam date (adds a revision plan) <input type="date" value="${esc(s.examDate)}" data-set="examDate"></label>
+      <label class="field">Revision sessions per week <input type="number" min="1" max="14" value="${esc(s.sessionsPerWeek)}" data-set="sessionsPerWeek" ${s.examDate ? '' : 'disabled'}></label>
+      <label class="field">Holidays to skip, one per line (dd/mm/yyyy - dd/mm/yyyy)
+        <textarea rows="3" data-set="holidays" placeholder="13/02/2027 - 21/02/2027" ${s.examDate ? '' : 'disabled'}>${esc(s.holidays)}</textarea></label>
+      ${manual ? '' : `<label class="check"><input type="checkbox" data-set="appendices" ${s.appendices !== false ? 'checked' : ''}> Add skills guides (appendices) where a pupil lost 2+ marks on that skill</label>`}
       <div class="field">School crest (PNG or JPG)
         <span class="row"><label class="button">${S.crest ? 'Change…' : 'Upload…'}<input type="file" accept="image/png,image/jpeg" data-act="crest" hidden></label>
         ${S.crest ? '<button class="quiet" data-act="removecrest">Remove crest</button>' : '<span class="muted">None</span>'}</span></div>
@@ -391,6 +417,24 @@ function coverageView(plans, seen, countLabel = 'Pupils targeting') {
     <div class="tablewrap"><table><thead><tr><th>Code</th><th>Key area</th><th>MCQs</th><th>Written</th><th>ER</th><th>Full sets</th><th>${countLabel}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }
 
+function planNotes(plans) {
+  const out = [];
+  const s = S.settings;
+  if (s.examDate) {
+    const { errors } = parseHolidays(s.holidays);
+    for (const e of errors) out.push(`<p class="warn">${esc(e)} That line is ignored.</p>`);
+    const w = new Set(plans.flatMap((p) => p.studyPlan?.warnings || []));
+    for (const x of w) out.push(`<p class="warn">Revision plan: ${esc(x)}</p>`);
+    const weeks = plans[0]?.studyPlan?.weeks.length || 0;
+    if (weeks) out.push(`<p class="muted small">Each booklet includes a ${weeks}-week revision plan after the target checklist.</p>`);
+  }
+  if (S.mode !== 'manual' && s.appendices !== false) {
+    const miss = missingGuides(plans);
+    if (miss.length) out.push(`<p class="muted small">Some pupils qualify for guides that are not in the pack yet (${esc(miss.join(', '))}). Their booklets are made without them; the teacher summary lists this.</p>`);
+  }
+  return out.join('');
+}
+
 function stepManualPreview() {
   if (!S.pack) return '';
   const p = S.manualPlan;
@@ -401,6 +445,7 @@ function stepManualPreview() {
   return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2>
     <div class="row"><button data-act="genmanual" ${S.busy ? 'disabled' : ''}>Download booklet</button>
     <span class="muted small">${esc(p.code ? `Random selection ${p.code}` : `Set ${S.settings.set}`)}. The title page has a blank "Name:" line for pupils.</span></div>
+    ${planNotes([p])}
     ${coverageView([p], new Set(), 'In booklet')}
     <div class="tablewrap"><table><thead><tr><th>Section</th><th>Key area</th><th>MCQs</th><th>Written</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
@@ -424,7 +469,9 @@ function stepPreview() {
     const short = secs.filter((s) => s.shortMcq || s.shortWritten).map((s) => s.ka);
     const targets = secs.map((s) => `<span class="ka" title="${esc(kaName(s.ka))}">${esc(s.ka)}</span>`).join(' ');
     const counts = secs.map((s) => `${s.mcq.length}+${s.written.length}`).join(', ');
+    const guides = (p.guides || []).filter((g) => g.file).map((g) => g.title.replace(' guide', ''));
     const notes = [p.diagnosis.extension ? '<span class="tag">Extension</span>' : '',
+      guides.length ? `<span class="muted" title="Skills guides added at the back">Guides: ${esc(guides.join(', '))}</span>` : '',
       p.pupil.missing.length ? `<span class="muted">${p.pupil.missing.length} missing</span>` : '',
       short.length ? `<span class="warn">Pool short: ${esc(short.join(', '))}</span>` : ''].filter(Boolean).join(' ');
     const er = secs.filter((s) => s.extraER).length;
@@ -434,7 +481,8 @@ function stepPreview() {
   }).join('');
   return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2>
     ${classView()}
-    <p class="muted small">Questions are shown as multiple-choice + written per key area, in booklet order. The teacher summary comes in a later stage.</p>
+    <p class="muted small">Questions are shown as multiple-choice + written per key area, in booklet order.</p>
+    ${planNotes(S.plans)}
     ${coverageView(S.plans, S.run.seen)}
     <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>Target key areas</th><th>Questions</th><th>Set / code</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   </section>`;
@@ -486,6 +534,10 @@ app.addEventListener('change', (ev) => {
   else if (set === 'nameDisplay') onSetting('nameDisplay', t.value);
   else if (set === 'prelimName') onSetting('prelimName', t.value.slice(0, 80));
   else if (set === 'manualTitle') onSetting('manualTitle', t.value.slice(0, 80));
+  else if (set === 'examDate') onSetting('examDate', parseDate(t.value) ? t.value : '');
+  else if (set === 'sessionsPerWeek') onSetting('sessionsPerWeek', num(t.value, 1, 14, 3));
+  else if (set === 'holidays') onSetting('holidays', t.value.slice(0, 2000));
+  else if (set === 'appendices') onSetting('appendices', t.checked);
 });
 app.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-act]');

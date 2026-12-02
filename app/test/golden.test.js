@@ -123,6 +123,26 @@ test('manual booklet: chosen key areas in course order, no pupil data, checks pa
   assert.ok(bytes.length > 100000);
 });
 
+test('revision plan and appendix guides: pages, contents and checks', opts, async () => {
+  const { PDFDocument } = await import('pdf-lib');
+  const guidePdf = async (n) => { const d = await PDFDocument.create(); for (let i = 0; i < n; i++) d.addPage([595.28, 841.89]); return d.save(); };
+  const appendixBytes = { 'calculations.pdf': await guidePdf(2), 'data_and_graphs.pdf': await guidePdf(1) };
+  const pack = { ...run.pack, meta: { ...run.pack.meta, appendices: { C: 'calculations.pdf', D: 'data_and_graphs.pdf', G: 'data_and_graphs.pdf' } } };
+  const r2 = { ...run, pack };
+  const s = { ...DEFAULT_SETTINGS, examDate: '2027-05-04', holidays: '13/02/2027 - 21/02/2027\n03/04/2027 - 18/04/2027' };
+  const plan = planPupil(r2, pupil('golden02'), s, null, new Date(2027, 0, 20));     // all zero: every guide applies
+  assert.deepEqual(plan.guides.map((g) => [g.key, g.file]),
+    [['C', 'calculations.pdf'], ['E', null], ['DG', 'data_and_graphs.pdf'], ['X', null]]);
+  assert.equal(plan.studyPlan.weeks.length, 16);
+  const { bytes, layout } = await buildPdf(pack.meta.display_name, plan, s, FONTS, new SourceCache(pack.paper), { appendixBytes });
+  assert.equal(layout.index.planStart, 3);
+  assert.equal(layout.frontPages, 3 + layout.index.planPages);
+  assert.equal(layout.index.contentsPage, layout.frontPages);
+  assert.deepEqual(layout.index.appendixStart, [layout.total + 1, layout.total + 3], 'guides follow the marking instructions');
+  const out = await PDFDocument.load(bytes);
+  assert.equal(out.getPageCount(), layout.grandTotal);
+});
+
 test('renders a booklet PDF', opts, async () => {
   const plan = planPupil(run, pupil('golden03'), DEFAULT_SETTINGS);
   const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));

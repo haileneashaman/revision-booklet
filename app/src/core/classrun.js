@@ -26,7 +26,7 @@ export function papersNeeded(plans) {
 }
 
 /**
- * job: {display, plans, settings, fonts, papers: {file: Uint8Array}, crest, date, summary?}
+ * job: {display, plans, settings, fonts, papers: {file: Uint8Array}, appendices: {file: Uint8Array}, crest, date, summary?}
  *   summary: the teacher-summary data except plans and failures; when present the summary PDF is added to the ZIP
  * onProgress(done, total, name); isCancelled() -> bool
  * Returns {zip: Uint8Array|null, summary: Uint8Array|null, made, failures: [{name, error}], cancelled}
@@ -46,7 +46,7 @@ export async function runClass(job, onProgress = () => {}, isCancelled = () => f
     onProgress(i, job.plans.length, job.plans[i].pupil.name);
     try {
       const { bytes } = await buildPdf(job.display, job.plans[i], job.settings, job.fonts, sources,
-        { crest: job.crest, date: job.date });
+        { crest: job.crest, date: job.date, appendixBytes: job.appendices || {} });
       zip.file(names[i], bytes, { binary: true, compression: 'STORE' });
       made++;
     } catch (e) {
