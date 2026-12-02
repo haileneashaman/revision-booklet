@@ -38,7 +38,8 @@ export function classRanking(plans, keyAreas, threshold, prelim = []) {
   return keyAreas.map((k) => {
     const vals = plans.map((p) => p.diagnosis.scores[k.code]).filter((s) => s && s.available > 0);
     const mean = vals.length ? vals.reduce((a, s) => a + s.pctLost, 0) / vals.length : null;
-    const targeting = plans.filter((p) => p.booklet.sections.some((s) => s.ka === k.code)).length;
+    // weakness-based in every booklet focus: the key areas the development rules pick
+    const targeting = plans.filter((p) => (p.diagnosis.development || p.booklet.sections.map((s) => s.ka)).includes(k.code)).length;
     const eligible = vals.filter((s) => s.pctLost >= threshold - 1e-9 && s.lost >= 1).length;
     const share = vals.length ? eligible / vals.length : 0;
     const priority = share >= 0.5 || mean >= 0.5 ? 'High' : share >= 0.25 || mean >= threshold - 1e-9 ? 'Medium' : 'Low';
@@ -153,6 +154,11 @@ export async function renderSummary(data, fonts) {
   text(`${data.display}: teacher summary`, M, y, 20, F.b); y += 30;
   const date = new Date(data.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   para(`${data.prelimName ? `${data.prelimName}. ` : ''}${data.plans.length} pupils. Generated ${date}.`, 11);
+  const st = Math.round((s.strengthThreshold ?? 0.25) * 100);
+  para({ development: 'Booklet focus: areas for development (each pupil\'s hardest key areas).',
+    strengths: `Booklet focus: strengths (key areas where a pupil lost ${st}% or less; pupils with none get their 3 best, marked Consolidation).`,
+    balanced: `Booklet focus: balanced (up to ${s.balancedDev ?? 3} development key areas, then up to ${s.balancedStrong ?? 2} strengths where ${st}% or less was lost).` }[s.focus || 'development'] +
+    ' The heatmap and whole-class priorities below are based on weaknesses in every focus.', 10.5, F.b);
   para(`Booklets: ${mode}. Target when at least ${Math.round(s.threshold * 100)}% of marks are lost (and at least 1 mark); ` +
     `${s.prioritise ? 'prioritised by marks lost × exam weight' : 'in course order'}; up to ${s.maxKAs === 'all' ? 'all eligible' : s.maxKAs} key areas; ` +
     `${s.mcqPerKA} multiple-choice and ${s.writtenPerKA} written questions per key area${s.extraER !== false ? ', plus one extended response where available' : ''}` +
@@ -219,12 +225,15 @@ export async function renderSummary(data, fonts) {
   // ---- per pupil ----
   newPage();
   heading('Booklets by pupil');
-  table([{ t: 'Pupil', w: 150 }, { t: 'Booklet', w: 90 }, { t: 'Target key areas, in booklet order', w: 360 }, { t: 'Questions', w: 70, align: 'right' }, { t: 'Missing answers', w: 100, align: 'right' }],
+  const keyHead = { development: 'Target key areas, in booklet order', strengths: 'Strength key areas, in booklet order',
+    balanced: 'Key areas in booklet order (S = strength)' }[s.focus || 'development'];
+  table([{ t: 'Pupil', w: 150 }, { t: 'Booklet', w: 90 }, { t: keyHead, w: 360 }, { t: 'Questions', w: 70, align: 'right' }, { t: 'Missing answers', w: 100, align: 'right' }],
     data.plans.map((p) => {
       const secs = p.booklet.sections;
       const q = secs.reduce((a, sec) => a + sec.mcq.length + sec.written.length + (sec.skills || []).length, 0);
-      const label = (p.code || `Set ${s.set}`) + (p.diagnosis.extension ? ', Extension' : '');
-      return [p.pupil.name, label, secs.map((sec) => sec.ka).join(', ') || 'none', String(q), String(p.pupil.missing.length || '')];
+      const label = (p.code || `Set ${s.set}`) + (p.diagnosis.extension ? ', Extension' : '') + (p.diagnosis.consolidation ? ', Consolidation' : '');
+      const kas = secs.map((sec) => (s.focus === 'balanced' && sec.focus === 'strength' ? `${sec.ka} (S)` : sec.ka));
+      return [p.pupil.name, label, kas.join(', ') || 'none', String(q), String(p.pupil.missing.length || '')];
     }));
 
   // ---- data issues ----

@@ -3,7 +3,7 @@
 // then the crop's masks are painted white over page furniture.
 import { PDFDocument, PDFName, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { PAGE, CW, CH, refParts, paginatePlan, planRowHeight, PLAN, CHECK } from './layout.js';
+import { PAGE, CW, CH, refParts, paginatePlan, planRowHeight, PLAN, CHECK, groupStart } from './layout.js';
 import { ukShortDate } from './plan.js';
 
 const INK = rgb(0.11, 0.11, 0.1);
@@ -109,7 +109,7 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     } else top += 80;
     const centre = (s, t, size, font = F.r, color = INK) => text(p, s, (PAGE.W - font.widthOfTextAtSize(s, size)) / 2, t, size, font, color);
     centre(info.display, top, 28, F.b); top += 46;
-    centre(info.extension ? 'Extension revision booklet' : 'Revision booklet', top, 20); top += 34;
+    centre(info.bookletType || 'Revision booklet', top, 20); top += 34;
     if (info.title) { centre(fit(info.title, F.b, 16, CW), top, 16, F.b); top += 66; }
     else if (info.prelimName) { centre(`Based on: ${info.prelimName}`, top, 13, F.r, MUTED); top += 70; } else top += 50;
     if (info.pupilLine) centre(fit(info.pupilLine, F.b, 16, CW), top, 16, F.b);
@@ -187,6 +187,7 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
       } else text(p, 'Target checklist (continued)', PAGE.ML, PAGE.MT, 15, F.b);
       for (const b of blocks) {
         let top = b.top;
+        if (b.groupLabel) { text(p, b.groupLabel, PAGE.ML, top + 2, 13, F.b, MUTED); top += CHECK.glabel; }
         const title = `Section ${b.si + 1} — ${booklet.sections[b.si].name}${b.cont ? ' (continued)' : ''}`;
         linkText(p, fit(title, F.b, 12, CW), PAGE.ML, top + 4, 12, F.b, atPage(ix.sectionPage[b.si]));
         top += CHECK.title;
@@ -283,7 +284,11 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     if (ix.frontSheetPage) entries.push([booklet.frontSheet.title, ix.frontSheetPage]);
     if (ix.checklistStart) entries.push(['Target checklist', ix.checklistStart]);
     if (ix.planStart) entries.push(['Revision plan', ix.planStart]);
-    booklet.sections.forEach((s, i) => entries.push([`Section ${i + 1} — ${s.name}`, ix.sectionPage[i]]));
+    booklet.sections.forEach((s, i) => {
+      const g = groupStart(booklet, i);
+      if (g) entries.push({ label: g });
+      entries.push([`Section ${i + 1} — ${s.name}`, ix.sectionPage[i], g || booklet.grouped ? 14 : 0]);
+    });
     if (ix.miStart) {
       entries.push('gap', ['Marking instructions', ix.miStart, 0, F.b]);
       booklet.sections.forEach((s, i) => entries.push([`Section ${i + 1} — ${s.name}`, ix.miSectionPage[i], 14]));
@@ -297,6 +302,7 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     const fs = lh < 15 ? 9.5 : 11;
     for (const e of entries) {
       if (e === 'gap') { top += Math.min(8, lh / 2); continue; }
+      if (e.label) { text(p, e.label, PAGE.ML, top, fs, F.b, MUTED); top += lh; continue; }
       const [s, n, indent = 0, font = F.r] = e;
       const label = fit(s, font, fs, CW - 60 - indent);
       text(p, label, PAGE.ML + indent, top, fs, font, LINK);
@@ -319,7 +325,8 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
       } else if (op.t === 'subheading') {
         text(p, op.text, op.x, op.y + 3, 12.5, F.b);
         p.drawLine({ start: { x: op.x, y: Y(op.y + 19) }, end: { x: op.x + CW, y: Y(op.y + 19) }, thickness: 0.6, color: RULE });
-      } else if (op.t === 'label') {
+      } else if (op.t === 'group') text(p, op.text, op.x, op.y + 4, 13, F.b, MUTED);
+      else if (op.t === 'label') {
         text(p, op.text, op.x, op.y + 4, 11, F.b);
         if (pg.kind === 'mi' && op.qid) {                          // back to the question
           const s = 'Back to question', w = F.r.widthOfTextAtSize(s, 9);

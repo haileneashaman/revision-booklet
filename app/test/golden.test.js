@@ -263,3 +263,83 @@ test('feedback switched off; parts left out when switched off; manual instructio
   const mOff = planManual(run.pack, ['CB1'], { ...DEFAULT_SETTINGS, include: { mi: false, checklist: false, plan: false } });
   assert.ok(!/marking instructions|checklist|revision plan/i.test(JSON.stringify(mOff.frontSheet.blocks.slice(0, 2))));
 });
+
+test('booklet focus: strengths, consolidation fallback, balanced split', opts, () => {
+  const S = { ...DEFAULT_SETTINGS, focus: 'strengths' };
+  for (const p of klass.pupils) {
+    const pl = planPupil(run, p, S), d = pl.diagnosis;
+    if (d.consolidation) { assert.equal(d.targets.length, 3, p.name); continue; }
+    assert.ok(d.targets.length >= 1 && d.targets.length <= 5, p.name);
+    for (const c of d.targets) {
+      const s = d.scores[c];
+      assert.ok(s.available >= 3 && s.pctLost <= 0.25 + 1e-9, `${p.name}: ${c} is not a strength`);
+      assert.ok(!d.development.includes(c) || d.extension === false, p.name);
+    }
+    for (let i = 1; i < d.targets.length; i++) assert.ok(d.scores[d.targets[i - 1]].pctLost <= d.scores[d.targets[i]].pctLost, `${p.name}: best first`);
+    assert.ok(pl.booklet.sections.every((s) => s.focus === 'strength'));
+  }
+  // all zero: no strengths, so the 3 best (all equal) and Consolidation
+  const z = planPupil(run, pupil('golden02'), S);
+  assert.equal(z.diagnosis.consolidation, true);
+  assert.equal(z.booklet.sections.length, 3);
+  // stricter threshold gives fewer strengths
+  const p = klass.pupils.find((x) => x.name === 'Callum MacDonald');
+  assert.ok(planPupil(run, p, { ...S, strengthThreshold: 0.05 }).diagnosis.strengths.length <= planPupil(run, p, S).diagnosis.strengths.length);
+
+  const B = { ...DEFAULT_SETTINGS, focus: 'balanced' };
+  for (const x of klass.pupils) {
+    const pl = planPupil(run, x, B), secs = pl.booklet.sections;
+    const dev = secs.filter((s) => s.focus === 'development'), str = secs.filter((s) => s.focus === 'strength');
+    assert.ok(dev.length <= 3 && str.length <= 2, x.name);
+    assert.equal(new Set(secs.map((s) => s.ka)).size, secs.length, `${x.name}: a key area twice`);
+    assert.deepEqual(secs.map((s) => s.focus), [...dev.map(() => 'development'), ...str.map(() => 'strength')], `${x.name}: development first`);
+    assert.deepEqual(checkLayout(layoutBooklet(pl.booklet), pl.booklet), [], x.name);
+  }
+  const callum = planPupil(run, p, B);
+  assert.deepEqual(callum.booklet.sections.map((s) => [s.ka, s.focus]),
+    [['SK', 'development'], ['CB4', 'development'], ['CB2', 'development'], ['CB1', 'strength'], ['CB6', 'strength']]);
+  assert.equal(callum.booklet.grouped, true);
+  // every Balanced booklet has a strength part; pupils with no strengths get their best remaining key areas (Consolidation)
+  for (const x of klass.pupils) {
+    const pl = planPupil(run, x, B);
+    assert.ok(pl.booklet.sections.some((s) => s.focus === 'strength'), `${x.name}: no strength sections`);
+  }
+  const weak = klass.pupils.map((x) => planPupil(run, x, B)).filter((pl) => pl.diagnosis.consolidation);
+  assert.ok(weak.length >= 1);
+  for (const pl of weak) assert.match(pl.frontSheet.blocks[0].text, /Your best topics? (was|were)/);
+  // no targets: strengths only
+  const full = planPupil(run, pupil('golden01'), B);
+  assert.ok(full.booklet.sections.every((s) => s.focus === 'strength'));
+});
+
+test('booklet focus: labels, grouping, feedback wording and file names', opts, async () => {
+  const { bookletType } = await import('../src/core/booklet.js');
+  const { bookletNames } = await import('../src/core/classrun.js');
+  const p = klass.pupils.find((x) => x.name === 'Callum MacDonald');
+  const dev = planPupil(run, p, DEFAULT_SETTINGS);
+  const str = planPupil(run, p, { ...DEFAULT_SETTINGS, focus: 'strengths' });
+  const bal = planPupil(run, p, { ...DEFAULT_SETTINGS, focus: 'balanced' });
+  assert.deepEqual([bookletType(dev), bookletType(str), bookletType(bal)],
+    ['Revision booklet', 'Consolidation booklet', 'Revision and consolidation booklet']);
+  // balanced: group labels in the questions and the checklist; checks pass
+  const L = layoutBooklet(bal.booklet);
+  const groups = L.pages.flatMap((pg) => pg.ops.filter((o) => o.t === 'group').map((o) => o.text));
+  assert.deepEqual(groups, ['Areas for development', 'Strengths']);
+  assert.deepEqual(L.index.checklist.flat().filter((b) => b.groupLabel).map((b) => b.groupLabel), ['Areas for development', 'Strengths']);
+  // feedback: strengths booklet says so and points the weak areas to the teacher
+  const f = str.frontSheet.blocks;
+  assert.match(f[0].text, /keep these topics sharp/);
+  assert.doesNotMatch(f[1].text, /Your booklet has a section/);
+  assert.match(f[2].list.at(-2), /Ask your teacher for practice on/);
+  for (const c of str.diagnosis.targets) assert.ok(!f[1].text.includes(run.kaName.get(c)), `strength ${c} listed as a weakness`);
+  // balanced: only the development key areas in the booklet are claimed
+  const bf = bal.frontSheet.blocks;
+  assert.match(bf[1].text, /Your booklet has a section for each of the first three of these\./);
+  // development: unchanged wording, no extra point
+  assert.ok(!dev.frontSheet.blocks[2].list.some((a) => /Ask your teacher for practice/.test(a)));
+  assert.deepEqual(bookletNames([str], { set: 2, focus: 'strengths' }), ['Callum MacDonald - Strengths - Set 2.pdf']);
+  assert.deepEqual(bookletNames([bal], { set: 1, focus: 'balanced' }), ['Callum MacDonald - Balanced - Set 1.pdf']);
+  assert.deepEqual(bookletNames([dev], { set: 1, focus: 'development' }), ['Callum MacDonald - Set 1.pdf']);
+  const { bytes } = await buildPdf(run.pack.meta.display_name, bal, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
+  assert.ok(bytes.length > 100000);
+});

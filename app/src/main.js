@@ -14,7 +14,7 @@ import { SourceCache } from './core/render.js';
 import { loadFonts } from './ui/fonts.js';
 import * as store from './ui/store.js';
 import ClassWorker from './worker.js?worker&inline';
-import { runClass, papersNeeded } from './core/classrun.js';
+import { runClass, papersNeeded, focusTag } from './core/classrun.js';
 
 const app = document.getElementById('app');
 const S = {
@@ -214,7 +214,7 @@ async function generateAll() {
     }
     const secs = Math.round((performance.now() - t0) / 1000);
     if (res.cancelled) { S.cls = null; S.note = 'Class run cancelled. No ZIP was made.'; return render(); }
-    download(res.zip, safeName(`${S.pack.meta.display_name} - ${S.settings.selectionMode === 'random' ? 'Random' : `Set ${S.settings.set}`} - booklets.zip`), 'application/zip');
+    download(res.zip, safeName(`${S.pack.meta.display_name}${focusTag(S.settings)} - ${S.settings.selectionMode === 'random' ? 'Random' : `Set ${S.settings.set}`} - booklets.zip`), 'application/zip');
     S.cls = { running: false, result: { made: res.made, failures: res.failures, secs, summary: res.summary } };
   } catch (e) {
     S.cls = null; return fail(e);
@@ -235,7 +235,7 @@ function summaryData() {
   };
 }
 
-const summaryName = () => safeName(`${S.pack.meta.display_name} - teacher summary.pdf`);
+const summaryName = () => safeName(`${S.pack.meta.display_name}${focusTag(S.settings)} - teacher summary.pdf`);
 
 async function downloadSummary() {
   const kept = S.cls?.result?.summary;
@@ -277,7 +277,7 @@ async function generate(i) {
     const fonts = await loadFonts();
     const { bytes } = await buildPdf(S.pack.meta.display_name, plan, S.settings, fonts, S.sources,
       { crest: S.crest, appendixBytes: await appendixBytes([plan]) });
-    download(bytes, safeName(`${plan.pupil.name} - ${S.pack.meta.display_name} - ${plan.code || `Set ${S.settings.set}`}.pdf`), 'application/pdf');
+    download(bytes, safeName(`${plan.pupil.name}${focusTag(S.settings)} - ${S.pack.meta.display_name} - ${plan.code || `Set ${S.settings.set}`}.pdf`), 'application/pdf');
   } catch (e) { return fail(e); }
   S.busy = ''; render();
 }
@@ -367,12 +367,25 @@ function stepSettings() {
   const s = S.settings;
   const inc = included(s);
   const all = s.maxKAs === 'all';
+  const focus = s.focus || 'development';
+  const FOCUS = [
+    ['development', 'Areas for development', 'Each pupil gets the key areas they found hardest. This is how booklets have always worked.'],
+    ['strengths', 'Strengths (consolidation)', 'Each pupil gets the key areas they did best in, so they keep practising them.'],
+    ['balanced', 'Balanced', 'Each pupil gets their hardest key areas first, then their strongest, in one booklet.'],
+  ];
   const pupilOnly = manual ? '' : `
-      <label class="check"><input type="checkbox" data-set="prioritise" ${s.prioritise ? 'checked' : ''}> Prioritise key areas (marks lost × exam weight)</label>
+      <div class="field wide">Booklet focus
+        ${FOCUS.map(([v, n, d]) => `<label class="radio"><input type="radio" name="focus" data-set="focus" value="${v}" ${focus === v ? 'checked' : ''}> <b>${n}</b> <span class="muted small">${d}</span></label>`).join('')}</div>
+      ${focus !== 'strengths' ? `<label class="check"><input type="checkbox" data-set="prioritise" ${s.prioritise ? 'checked' : ''}> Prioritise key areas (marks lost × exam weight)</label>` : ''}
+      ${focus === 'balanced' ? `
+      <label class="field">Development key areas (hardest first) <input type="number" min="0" max="20" value="${esc(s.balancedDev ?? 3)}" data-set="balancedDev"></label>
+      <label class="field">Strength key areas (best first) <input type="number" min="0" max="20" value="${esc(s.balancedStrong ?? 2)}" data-set="balancedStrong"></label>` : `
       <label class="field">Most key areas per booklet
         <span class="row"><input type="number" min="1" max="20" value="${all ? 5 : esc(s.maxKAs)}" data-set="maxKAs" ${all ? 'disabled' : ''}>
-        <label class="check"><input type="checkbox" data-set="maxAll" ${all ? 'checked' : ''}> All</label></span></label>
-      <label class="field">Target when at least this % is lost <input type="number" min="1" max="100" value="${Math.round(s.threshold * 100)}" data-set="threshold"></label>`;
+        <label class="check"><input type="checkbox" data-set="maxAll" ${all ? 'checked' : ''}> All</label></span></label>`}
+      ${focus !== 'strengths' ? `<label class="field">Target when at least this % is lost <input type="number" min="1" max="100" value="${Math.round(s.threshold * 100)}" data-set="threshold"></label>` : ''}
+      ${focus !== 'development' ? `<label class="field">Strength when no more than this % is lost <input type="number" min="0" max="100" value="${Math.round((s.strengthThreshold ?? 0.25) * 100)}" data-set="strengthThreshold">
+        <span class="muted small">Key areas also need at least 3 marks in the prelim. ${focus === 'strengths' ? 'Pupils with no strengths get their 3 best key areas (Consolidation).' : 'Pupils with no strengths get their best remaining key areas (Consolidation); pupils with no targets get strengths only.'}</span></label>` : ''}`;
   return `<section class="card"><h2><span class="num">4</span> Settings</h2>
     <div class="grid3">${pupilOnly}
       <label class="field">Multiple-choice questions per key area <input type="number" min="0" max="30" value="${esc(s.mcqPerKA)}" data-set="mcqPerKA"></label>
@@ -485,10 +498,10 @@ function stepPreview() {
   const rows = S.plans.map((p, i) => {
     const secs = p.booklet.sections;
     const short = secs.filter((s) => s.shortMcq || s.shortWritten).map((s) => s.ka);
-    const targets = secs.map((s) => `<span class="ka" title="${esc(kaName(s.ka))}">${esc(s.ka)}</span>`).join(' ');
+    const targets = secs.map((s) => `<span class="ka${s.focus === 'strength' ? ' strong' : ''}" title="${esc(kaName(s.ka))}${s.focus === 'strength' ? ' (strength)' : ''}">${esc(s.ka)}</span>`).join(' ');
     const counts = secs.map((s) => `${s.mcq.length}+${s.written.length}${s.skills.length ? `+${s.skills.length}` : ''}`).join(', ');
     const guides = (p.guides || []).filter((g) => g.file).map((g) => g.title.replace(' guide', ''));
-    const notes = [p.diagnosis.extension ? '<span class="tag">Extension</span>' : '',
+    const notes = [p.diagnosis.extension ? '<span class="tag">Extension</span>' : '', p.diagnosis.consolidation ? '<span class="tag">Consolidation</span>' : '',
       guides.length ? `<span class="muted" title="Skills guides added at the back">Guides: ${esc(guides.join(', '))}</span>` : '',
       p.pupil.missing.length ? `<span class="muted">${p.pupil.missing.length} missing</span>` : '',
       short.length ? `<span class="warn">Pool short: ${esc(short.join(', '))}</span>` : ''].filter(Boolean).join(' ');
@@ -502,7 +515,7 @@ function stepPreview() {
     <p class="muted small">Questions are shown as multiple-choice + written (+ skills in context) per key area, in booklet order. Some key areas have few or no skills in context questions; booklets print what is available.</p>
     ${planNotes(S.plans)}
     ${coverageView(S.plans, S.run.seen)}
-    <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>Target key areas</th><th>Questions</th><th>Set / code</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>${{ strengths: 'Strength key areas', balanced: 'Key areas (strengths outlined)' }[S.settings.focus] || 'Target key areas'}</th><th>Questions</th><th>Set / code</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
   </section>`;
 }
 
@@ -536,6 +549,10 @@ app.addEventListener('change', (ev) => {
   if (set === 'prioritise') onSetting('prioritise', t.checked);
   else if (set === 'maxAll') onSetting('maxKAs', t.checked ? 'all' : 5);
   else if (set === 'maxKAs') onSetting('maxKAs', num(t.value, 1, 20, 5));
+  else if (set === 'focus') onSetting('focus', ['strengths', 'balanced'].includes(t.value) ? t.value : 'development');
+  else if (set === 'strengthThreshold') onSetting('strengthThreshold', num(t.value, 0, 100, 25) / 100);
+  else if (set === 'balancedDev') onSetting('balancedDev', num(t.value, 0, 20, 3));
+  else if (set === 'balancedStrong') onSetting('balancedStrong', num(t.value, 0, 20, 2));
   else if (set === 'threshold') onSetting('threshold', num(t.value, 1, 100, 35) / 100);
   else if (set === 'mcqPerKA') onSetting('mcqPerKA', num(t.value, 0, 30, 5));
   else if (set === 'writtenPerKA') onSetting('writtenPerKA', num(t.value, 0, 20, 3));

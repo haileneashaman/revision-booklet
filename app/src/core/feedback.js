@@ -18,6 +18,7 @@ const SKILL = {
 export const STRONG = 0.25;          // a key area or skill type is a strength at 25% lost or less
 export const WEAK_SKILL = 0.4;       // a skill type needs work at 40% lost or more (and at least 2 marks)
 
+const WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
 const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 /** Marks available and lost per skill tag, from the pupil's answered prelim rows. */
@@ -37,16 +38,22 @@ export function skillScores(pupil, prelim) {
 
 /**
  * The feedback page for one pupil.
- * diagnosis: {targets, scores}; kaName(code) -> name; guides: [{title, file}]; include: {checklist, plan, mi, appendices}
- * Returns {title, strengths: string, development: string, actions: [string], parts: {strongKAs, weakSkills}}
+ * diagnosis: {targets, development, consolidation, scores}; kaName(code) -> name; guides: [{title, file}];
+ * include: {checklist, plan, mi, appendices}; sections: the booklet's sections ({ka, focus}), for the wording
+ * Returns {title, blocks: [{heading, text | list}], parts: {strongKAs, strongSkills, weakSkills, notCovered}}
  */
-export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include) {
+export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include, sections = null) {
   const scores = Object.entries(diagnosis.scores || {});
-  const targets = diagnosis.targets || [];
+  const secs = sections || (diagnosis.targets || []).map((ka) => ({ ka, focus: 'development' }));
+  const bookStrong = secs.filter((s) => s.focus === 'strength').map((s) => s.ka);
+  const bookDev = secs.filter((s) => s.focus !== 'strength').map((s) => s.ka);
+  // areas for development: what the development rules pick, never a key area this booklet treats as a strength
+  const targets = (diagnosis.development || diagnosis.targets || []).filter((c) => !bookStrong.includes(c));
+  const notCovered = targets.filter((c) => !bookDev.includes(c));
   const skills = skillScores(pupil, prelim);
   const blanks = (pupil.missing || []).length;
 
-  const strongKAs = scores
+  const strongKAs = bookStrong.length ? bookStrong.slice(0, 3) : scores
     .filter(([c, s]) => !targets.includes(c) && s.available >= 3 && s.pctLost <= STRONG)
     .sort((a, b) => a[1].pctLost - b[1].pctLost || b[1].available - a[1].available)
     .slice(0, 3).map(([c]) => c);
@@ -57,7 +64,12 @@ export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include)
     .sort((a, b) => b[1].lost - a[1].lost).map(([t]) => t).slice(0, 2);
 
   const strengths = [];
-  if (strongKAs.length) {
+  const these = strongKAs.length === 1 ? 'this topic' : 'these topics';
+  if (bookStrong.length && diagnosis.consolidation) {
+    strengths.push(`Your best ${strongKAs.length === 1 ? 'topic was' : 'topics were'} ${list(strongKAs.map(kaName))}. This booklet gives you more practice on ${these} so you can build on them.`);
+  } else if (bookStrong.length) {
+    strengths.push(`You did well in ${list(strongKAs.map(kaName))}. You answered most of these questions correctly, which shows you understand ${these}. This booklet helps you keep ${these} sharp.`);
+  } else if (strongKAs.length) {
     strengths.push(`You did well in ${list(strongKAs.map(kaName))}. You answered most of these questions correctly, which shows you understand ${strongKAs.length === 1 ? 'this topic' : 'these topics'}.`);
   } else {
     const best = scores.filter(([, s]) => s.available >= 3).sort((a, b) => a[1].pctLost - b[1].pctLost)[0];
@@ -69,13 +81,17 @@ export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include)
   const development = [];
   const top = targets.slice(0, 3).map(kaName), more = targets.slice(3).map(kaName);
   if (top.length) {
-    development.push(`The topics where you lost the most marks were ${list(top)}.${more.length ? ` You also lost marks in ${list(more)}.` : ''} ` +
-      `Your booklet has a section for ${targets.length === 1 ? 'it' : 'each one'}.`);
+    const covered = targets.filter((c) => bookDev.includes(c));
+    const where = !covered.length ? ''
+      : covered.length === targets.length ? ` Your booklet has a section for ${targets.length === 1 ? 'it' : 'each one'}.`
+        : targets.slice(0, covered.length).every((c, i) => c === covered[i])          // the booklet covers the first few listed
+          ? ` Your booklet has a section for ${covered.length === 1 ? 'the first' : `each of the first ${WORDS[covered.length] || covered.length}`} of these.`
+          : ` Your booklet has ${covered.length === 1 ? 'a section' : 'sections'} for ${list(covered.map(kaName))}.`;
+    development.push(`The topics where you lost the most marks were ${list(top)}.${more.length ? ` You also lost marks in ${list(more)}.` : ''}${where}`);
   }
   if (weakSkills.length) development.push(`Across the paper, you found it harder to ${list(weakSkills.map((t) => SKILL[t].weak))}.`);
-  const WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
   if (blanks) development.push(`You left ${blanks === 1 ? 'one question' : `${WORDS[blanks] || 'several'} questions`} blank.`);
-  if (!development.length) development.push('You did well across the whole paper. This booklet will stretch you further.');
+  if (!development.length) development.push(`You did well across the whole paper.${bookStrong.length ? '' : ' This booklet will stretch you further.'}`);
 
   const actions = ['Work through the sections of this booklet in order, starting with Section 1.'];
   if (include.mi) {
@@ -86,6 +102,7 @@ export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include)
   if (blanks) actions.push('In the exam, answer every question, even if you are unsure. A partly correct answer can still get marks.');
   if (include.plan) actions.push(`Follow your revision plan.${include.checklist ? ' When a section is finished, rate your confidence again and go back to any section you rated 1 or 2.' : ''}`);
   else if (include.checklist) actions.push('When a section is finished, rate your confidence again and go back to any section you rated 1 or 2.');
+  if (notCovered.length) actions.push(`Ask your teacher for practice on ${list(notCovered.map(kaName))}, as this booklet does not cover ${notCovered.length === 1 ? 'it' : 'them'}.`);
   actions.push('Talk to your teacher about anything you are unsure of, and ask them if you need more questions.');
 
   return {
@@ -95,7 +112,7 @@ export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include)
       { heading: 'Areas for development', text: development.join(' ') },
       { heading: 'Action points', list: actions },
     ],
-    parts: { strongKAs, strongSkills, weakSkills },
+    parts: { strongKAs, strongSkills, weakSkills, notCovered },
   };
 }
 

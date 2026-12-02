@@ -27,6 +27,10 @@ export const DEFAULT_SETTINGS = {
   extraER: true,                // one extra extended-response question per key area
   nameDisplay: 'name',          // 'name' | 'blank'
   prelimName: '',
+  focus: 'development',         // Forms mode: 'development' | 'strengths' | 'balanced' (brief 10.2)
+  strengthThreshold: 0.25,      // a strength at this % lost or less (and at least 3 marks)
+  balancedDev: 3,               // Balanced: development key areas, then
+  balancedStrong: 2,            //           strength key areas
   bookletTitle: '',             // printed on the title page; blank = the pack's display name
   examDate: '',                 // completion deadline 'YYYY-MM-DD' (key kept from the exam-date setting); blank = generic plan
   holidays: '',                 // one range per line: 13/02/2027 - 21/02/2027 (deadline plans only)
@@ -63,14 +67,15 @@ const ordered = (s) => ({ ...s, mcq: printOrder(s.mcq), written: printOrder(s.wr
 export function planPupil(run, pupil, settings, code = null, today = new Date()) {
   const d = diagnose(pupil, run.prelim, run.pack.meta.key_areas, run.weights, settings);
   const sel = selectBooklet(run.pack.bank, d.targets, run.pack.current, run.seen, settings, code);
-  const sections = sel.map((s) => ordered({ ...s, name: run.kaName.get(s.ka) || s.ka }));
+  const sections = sel.map((s) => ordered({ ...s, name: run.kaName.get(s.ka) || s.ka, focus: d.focusOf[s.ka] || 'development' }));
   const inc = included(settings);
+  const kinds = new Set(sections.map((s) => s.focus));
   const guides = inc.appendices ? pupilGuides(pupil, run.prelim, run.pack.meta.appendices || {}) : [];
   return {
-    pupil, diagnosis: d, booklet: { sections }, code: settings.selectionMode === 'random' ? code : null,
+    pupil, diagnosis: d, booklet: { sections, grouped: kinds.size > 1 }, code: settings.selectionMode === 'random' ? code : null,
     studyPlan: studyPlanFor(sections, d.scores, settings, today),
     guides,
-    frontSheet: inc.feedback ? buildFeedback(pupil, run.prelim, d, (c) => run.kaName.get(c) || c, guides, inc) : null,
+    frontSheet: inc.feedback ? buildFeedback(pupil, run.prelim, d, (c) => run.kaName.get(c) || c, guides, inc, sections) : null,
   };
 }
 
@@ -92,6 +97,15 @@ export function planManual(pack, kaCodes, settings, code = null, title = '', tod
     booklet: { sections },
     code: settings.selectionMode === 'random' ? code : null,
   };
+}
+
+/** The booklet type on the title page (brief 10.5). */
+export function bookletType(plan) {
+  if (plan.diagnosis?.extension) return 'Extension revision booklet';
+  const kinds = new Set((plan.booklet?.sections || []).map((s) => s.focus || 'development'));
+  if (kinds.has('strength') && kinds.has('development')) return 'Revision and consolidation booklet';
+  if (kinds.has('strength')) return 'Consolidation booklet';
+  return 'Revision booklet';
 }
 
 /** "Set 2" or "Random selection R-7K4Q": printed on the title page. */
@@ -121,7 +135,7 @@ export async function buildPdf(display, plan, settings, fonts, sources, extra = 
     title: plan.title || '',
     pupilLine: settings.nameDisplay === 'name' && plan.pupil ? plan.pupil.name : null,
     setLabel: bookletLabel(plan, settings),
-    extension: plan.diagnosis?.extension || false,
+    bookletType: bookletType(plan),
     date: extra.date ? new Date(extra.date) : new Date(),
     crest: extra.crest || null,
     sessionsPerWeek: settings.sessionsPerWeek,

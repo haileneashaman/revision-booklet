@@ -8,13 +8,21 @@ import { sectionQuestions } from './layout.js';
 
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() || 'Pupil';
 
-/** Unique, readable file names: "Name - Set 1.pdf" or "Name - R-7K4Q.pdf", with the email added when two pupils share a name. */
-export function bookletNames(plans, set) {
+/** " - Strengths" or " - Balanced" for those booklet focuses; nothing for areas for development (brief 11). */
+export const focusTag = (settings) => ({ strengths: ' - Strengths', balanced: ' - Balanced' }[settings?.focus] || '');
+
+/**
+ * Unique, readable file names: "Name - Set 1.pdf", "Name - Strengths - Set 1.pdf" or "Name - R-7K4Q.pdf",
+ * with the email added when two pupils share a name. settings: {set, focus} (a set number alone also works).
+ */
+export function bookletNames(plans, settings) {
+  const set = typeof settings === 'object' ? settings.set : settings;
+  const tag = typeof settings === 'object' ? focusTag(settings) : '';
   const count = new Map();
   for (const p of plans) count.set(p.pupil.name, (count.get(p.pupil.name) || 0) + 1);
   return plans.map((p) => {
     const base = count.get(p.pupil.name) > 1 ? `${p.pupil.name} (${p.pupil.email.split('@')[0]})` : p.pupil.name;
-    return `${safe(base)} - ${p.code || `Set ${set}`}.pdf`;
+    return `${safe(base)}${tag} - ${p.code || `Set ${set}`}.pdf`;
   });
 }
 
@@ -38,7 +46,7 @@ export async function runClass(job, onProgress = () => {}, isCancelled = () => f
     if (!b) throw new Error(`Paper ${f} was not sent to the builder.`);
     return b;
   });
-  const names = bookletNames(job.plans, job.settings.set);
+  const names = bookletNames(job.plans, job.settings);
   const zip = new JSZip();
   const failures = [];
   let made = 0;

@@ -8,6 +8,14 @@ export const CH = PAGE.H - PAGE.MT - PAGE.MB;
 
 const H = { heading: 30, sub: 26, label: 20, note: 16, regionGap: 4, itemGap: 12, row: 18, empty: 24 };
 export const SKILLS_HEADING = 'Skills in context';
+/** Balanced booklets group their sections (brief 10.5). */
+export const GROUP_LABEL = { development: 'Areas for development', strength: 'Strengths' };
+/** The group label to print before section si, or null. */
+export const groupStart = (booklet, si) => {
+  if (!booklet.grouped) return null;
+  const s = booklet.sections;
+  return si === 0 || s[si].focus !== s[si - 1].focus ? GROUP_LABEL[s[si].focus || 'development'] : null;
+};
 
 /** Every question in a section, in print order. */
 export const sectionQuestions = (sec) => [...sec.mcq, ...sec.written, ...(sec.skills || [])];
@@ -110,11 +118,11 @@ export function paginatePlan(weeks) {
 }
 
 /** Target checklist (brief 10.5): one table per key area, a row per question (MCQs share one row). */
-export const CHECK = { firstTop: 88, nextTop: 38, title: 24, header: 18, row: 18, group: 16, total: 22, gap: 16 };
+export const CHECK = { firstTop: 88, nextTop: 38, glabel: 24, title: 24, header: 18, row: 18, group: 16, total: 22, gap: 16 };
 const checkRowH = (r) => (r.k === 'group' ? CHECK.group : CHECK.row);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-export function checklistTables(sections) {
+export function checklistTables(sections, booklet = null) {
   const mark = (q) => q.marksUsed ?? q.marks ?? 0;
   return sections.map((sec, si) => {
     const rows = [];
@@ -126,7 +134,7 @@ export function checklistTables(sections) {
     add([...sec.mcq, ...sec.written]);
     if ((sec.skills || []).length) { rows.push({ k: 'group', label: SKILLS_HEADING }); add(sec.skills); }
     if (!rows.length) rows.push({ k: 'empty', label: 'No further past paper questions for this key area.' });
-    return { si, name: sec.name, rows, total: rows.reduce((a, x) => a + (x.max || 0), 0) };
+    return { si, name: sec.name, rows, total: rows.reduce((a, x) => a + (x.max || 0), 0), groupLabel: booklet ? groupStart(booklet, si) : null };
   });
 }
 
@@ -137,11 +145,13 @@ export function paginateChecklist(tables) {
   const bottom = PAGE.MT + CH;
   const newPage = () => { pages.push(cur); cur = []; top = PAGE.MT + CHECK.nextTop; };
   for (const t of tables) {
-    const full = CHECK.title + CHECK.header + t.rows.reduce((a, x) => a + checkRowH(x), 0) + CHECK.total;
+    const gl = t.groupLabel ? CHECK.glabel : 0;
+    const full = gl + CHECK.title + CHECK.header + t.rows.reduce((a, x) => a + checkRowH(x), 0) + CHECK.total;
     if (top + full > bottom && cur.length) newPage();
     let i = 0, first = true;
     for (;;) {
-      const avail = bottom - top - CHECK.title - CHECK.header;
+      const g = first ? gl : 0;
+      const avail = bottom - top - g - CHECK.title - CHECK.header;
       let h = 0, j = i;
       while (j < t.rows.length && h + checkRowH(t.rows[j]) + (j === t.rows.length - 1 ? CHECK.total : 0) <= avail) { h += checkRowH(t.rows[j]); j++; }
       if (j === i) {
@@ -150,7 +160,7 @@ export function paginateChecklist(tables) {
       }
       const last = j >= t.rows.length;
       const block = { si: t.si, name: t.name, rows: t.rows.slice(i, j), total: t.total, top, cont: !first, last,
-        h: CHECK.title + CHECK.header + h + (last ? CHECK.total : 0) };
+        groupLabel: g ? t.groupLabel : null, h: g + CHECK.title + CHECK.header + h + (last ? CHECK.total : 0) };
       cur.push(block);
       top += block.h + CHECK.gap;
       if (last) break;
@@ -169,7 +179,7 @@ export function paginateChecklist(tables) {
  */
 export function layoutBooklet(booklet) {
   const inc = { checklist: true, plan: true, contents: true, mi: true, ...(booklet.include || {}) };
-  const checklist = inc.checklist ? paginateChecklist(checklistTables(booklet.sections)) : [];
+  const checklist = inc.checklist ? paginateChecklist(checklistTables(booklet.sections, booklet)) : [];
   const planPages = inc.plan && booklet.studyPlan && booklet.studyPlan.weeks.length ? paginatePlan(booklet.studyPlan.weeks).length : 0;
   let n = 2;
   const frontSheetPage = booklet.frontSheet ? n++ : null;       // feedback (Forms) or instructions (Manual)
@@ -186,7 +196,8 @@ export function layoutBooklet(booklet) {
     if (si > 0 || !qp.fresh) qp.newPage();
     index.sectionPage.push(qp.page.n);
     const heading = { t: 'heading', text: `Section ${si + 1} — ${sec.name}`, h: H.heading };
-    let headingPending = [heading];
+    const group = groupStart(booklet, si);
+    let headingPending = group ? [{ t: 'group', text: group, h: 24 }, heading] : [heading];
     if (sec.empty) {
       qp.place(headingPending);
       qp.place([{ t: 'empty', text: 'No further past paper questions for this key area.', h: H.empty }]);

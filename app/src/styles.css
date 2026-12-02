@@ -15,6 +15,8 @@ header p { margin: 4px 0 20px; }
 h4 { margin: 12px 0 4px; font-size: 0.95rem; }
 .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+.grid3 .wide { grid-column: 1 / -1; }
+.grid3 .wide .radio { display: block; margin: 4px 0; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 20px; align-items: end; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 0.92rem; }
 .check, .radio { display: flex; gap: 8px; align-items: center; font-size: 0.95rem; }
@@ -39,6 +41,7 @@ table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
 .ka { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #e8eef5; font-size: 0.85rem; }
+.ka.strong { background: #e6f2e6; outline: 1.5px solid #3c8a3c; }
 .tag { display: inline-block; padding: 1px 6px; border-radius: 4px; background: #efe7f7; font-size: 0.85rem; }
 td button { white-space: nowrap; padding: 4px 10px; font-size: 0.88rem; }
 .progress { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 10px; }
