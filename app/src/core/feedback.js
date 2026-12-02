@@ -1,0 +1,125 @@
+// Feedback page (Forms mode) and instructions page (Manual mode), brief section 10.5.
+// Text comes from fixed rules and templates on this device: no AI and no numbers.
+// Lines that mention a part of the booklet are left out when that part is switched off.
+
+const SKILL = {
+  K: { good: 'remembering key facts' },
+  C: { good: 'calculations', weak: 'do calculations',
+    tip: 'In calculation questions, write down each step of your working and check your answer has the right units.' },
+  D: { good: 'reading information from graphs and tables', weak: 'read information from graphs and tables',
+    tip: 'When using a graph or table, quote the exact numbers and units from it in your answer.' },
+  G: { good: 'drawing graphs and tables', weak: 'draw graphs and tables',
+    tip: 'When drawing a graph, label both axes with units, use most of the grid and plot points carefully.' },
+  E: { good: 'planning and evaluating experiments', weak: 'plan or evaluate experiments',
+    tip: 'For experiment questions, say which variable to change, which to keep the same, and why repeats make results more reliable.' },
+  X: { good: 'longer written answers', weak: 'write longer answers',
+    tip: 'For longer answers, plan your points first. Each correct point usually earns one mark.' },
+};
+export const STRONG = 0.25;          // a key area or skill type is a strength at 25% lost or less
+export const WEAK_SKILL = 0.4;       // a skill type needs work at 40% lost or more (and at least 2 marks)
+
+const list = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+
+/** Marks available and lost per skill tag, from the pupil's answered prelim rows. */
+export function skillScores(pupil, prelim) {
+  const out = {};
+  for (const r of prelim) {
+    const v = pupil.scores[r.id];
+    if (v === null || v === undefined) continue;
+    for (const t of r.skills || []) {
+      const s = (out[t] ||= { available: 0, lost: 0 });
+      s.available += r.marks;
+      s.lost += r.marks - v;
+    }
+  }
+  return out;
+}
+
+/**
+ * The feedback page for one pupil.
+ * diagnosis: {targets, scores}; kaName(code) -> name; guides: [{title, file}]; include: {checklist, plan, mi, appendices}
+ * Returns {title, strengths: string, development: string, actions: [string], parts: {strongKAs, weakSkills}}
+ */
+export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include) {
+  const scores = Object.entries(diagnosis.scores || {});
+  const targets = diagnosis.targets || [];
+  const skills = skillScores(pupil, prelim);
+  const blanks = (pupil.missing || []).length;
+
+  const strongKAs = scores
+    .filter(([c, s]) => !targets.includes(c) && s.available >= 3 && s.pctLost <= STRONG)
+    .sort((a, b) => a[1].pctLost - b[1].pctLost || b[1].available - a[1].available)
+    .slice(0, 3).map(([c]) => c);
+  const strongSkills = Object.entries(skills)
+    .filter(([t, s]) => SKILL[t] && s.available >= 4 && s.lost / s.available <= STRONG).map(([t]) => t).slice(0, 2);
+  const weakSkills = Object.entries(skills)
+    .filter(([t, s]) => t !== 'K' && SKILL[t]?.weak && s.lost >= 2 && s.lost / s.available >= WEAK_SKILL)
+    .sort((a, b) => b[1].lost - a[1].lost).map(([t]) => t).slice(0, 2);
+
+  const strengths = [];
+  if (strongKAs.length) {
+    strengths.push(`You did well in ${list(strongKAs.map(kaName))}. You answered most of these questions correctly, which shows you understand ${strongKAs.length === 1 ? 'this topic' : 'these topics'}.`);
+  } else {
+    const best = scores.filter(([, s]) => s.available >= 3).sort((a, b) => a[1].pctLost - b[1].pctLost)[0];
+    if (best) strengths.push(`Your best topic was ${kaName(best[0])}, where you picked up more of the marks than anywhere else.`);
+  }
+  if (strongSkills.length) strengths.push(`You were also good at ${list(strongSkills.map((t) => SKILL[t].good))}.`);
+  if (!blanks) strengths.push('You attempted every question, which is a good habit.');
+
+  const development = [];
+  const top = targets.slice(0, 3).map(kaName), more = targets.slice(3).map(kaName);
+  if (top.length) {
+    development.push(`The topics where you lost the most marks were ${list(top)}.${more.length ? ` You also lost marks in ${list(more)}.` : ''} ` +
+      `Your booklet has a section for ${targets.length === 1 ? 'it' : 'each one'}.`);
+  }
+  if (weakSkills.length) development.push(`Across the paper, you found it harder to ${list(weakSkills.map((t) => SKILL[t].weak))}.`);
+  const WORDS = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  if (blanks) development.push(`You left ${blanks === 1 ? 'one question' : `${WORDS[blanks] || 'several'} questions`} blank.`);
+  if (!development.length) development.push('You did well across the whole paper. This booklet will stretch you further.');
+
+  const actions = ['Work through the sections of this booklet in order, starting with Section 1.'];
+  if (include.mi) {
+    actions.push(`Mark your own answers with the marking instructions at the back. This helps you learn the answers examiners expect.${include.checklist ? ' Then write your score in the target checklist.' : ''}`);
+  }
+  for (const t of weakSkills) actions.push(SKILL[t].tip);
+  if (include.appendices) for (const g of guides || []) if (g.file) actions.push(`Read the ${g.title.toLowerCase()} at the back of this booklet before you start those questions.`);
+  if (blanks) actions.push('In the exam, answer every question, even if you are unsure. A partly correct answer can still get marks.');
+  if (include.plan) actions.push(`Follow your revision plan.${include.checklist ? ' When a section is finished, rate your confidence again and go back to any section you rated 1 or 2.' : ''}`);
+  else if (include.checklist) actions.push('When a section is finished, rate your confidence again and go back to any section you rated 1 or 2.');
+  actions.push('Talk to your teacher about anything you are unsure of, and ask them if you need more questions.');
+
+  return {
+    kind: 'feedback', title: 'Feedback',
+    blocks: [
+      { heading: 'Strengths', text: strengths.join(' ') },
+      { heading: 'Areas for development', text: development.join(' ') },
+      { heading: 'Action points', list: actions },
+    ],
+    parts: { strongKAs, strongSkills, weakSkills },
+  };
+}
+
+/** The Manual-mode instructions page. include: {checklist, plan, mi} */
+export function buildInstructions(include) {
+  const steps = [
+    'Work through the sections in order, or start with the section your teacher tells you to.',
+    'Answer each question fully, as you would in the exam. Show your working in calculations.',
+  ];
+  if (include.mi) {
+    steps.push('Mark your own answers with the marking instructions at the back. This helps you learn the answers examiners expect.');
+    if (include.checklist) steps.push('Write your score for each question in the target checklist, and circle your confidence for each key area.');
+    steps.push('For any question you got wrong, read the marking instructions again and work out where the marks come from.');
+  }
+  if (include.plan) steps.push(`Follow the revision plan${include.checklist ? ', and go back to any section you rated 1 or 2 for confidence' : ''}.`);
+  steps.push('Talk to your teacher about anything you are unsure of, and ask them if you need more questions.');
+  return {
+    kind: 'instructions', title: 'How to use this booklet',
+    blocks: [
+      { heading: 'About this booklet', text: `This booklet has past paper questions for the key areas ${include.contents ? 'listed in the contents' : 'in its sections'}. Each section covers one key area. ` +
+        'Multiple choice questions come first, then written questions, then skills questions set in the context of that key area.' +
+        (include.mi ? ' The marking instructions are at the back.' : '') },
+      { heading: 'How to use it', list: steps },
+      { heading: 'Exam technique', list: ['C', 'D', 'E', 'X'].map((t) => SKILL[t].tip) },
+    ],
+  };
+}

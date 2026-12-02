@@ -6,10 +6,11 @@ import { checkLayout } from './check.js';
 import { renderBooklet } from './render.js';
 import { buildStudyPlan, parseDate, parseHolidays } from './plan.js';
 import { pupilGuides } from './guides.js';
+import { buildFeedback, buildInstructions } from './feedback.js';
 import { PDFDocument } from 'pdf-lib';
 
 /** "Include in booklet" switches (brief 10.5): all on by default. The title page and questions are always in. */
-export const INCLUDE = { checklist: true, plan: true, contents: true, mi: true, appendices: true };
+export const INCLUDE = { feedback: true, checklist: true, plan: true, contents: true, mi: true, appendices: true };
 export const included = (settings) => ({ ...INCLUDE, ...(settings.include || {}) });
 
 export const DEFAULT_SETTINGS = {
@@ -63,10 +64,13 @@ export function planPupil(run, pupil, settings, code = null, today = new Date())
   const d = diagnose(pupil, run.prelim, run.pack.meta.key_areas, run.weights, settings);
   const sel = selectBooklet(run.pack.bank, d.targets, run.pack.current, run.seen, settings, code);
   const sections = sel.map((s) => ordered({ ...s, name: run.kaName.get(s.ka) || s.ka }));
+  const inc = included(settings);
+  const guides = inc.appendices ? pupilGuides(pupil, run.prelim, run.pack.meta.appendices || {}) : [];
   return {
     pupil, diagnosis: d, booklet: { sections }, code: settings.selectionMode === 'random' ? code : null,
     studyPlan: studyPlanFor(sections, d.scores, settings, today),
-    guides: included(settings).appendices ? pupilGuides(pupil, run.prelim, run.pack.meta.appendices || {}) : [],
+    guides,
+    frontSheet: inc.feedback ? buildFeedback(pupil, run.prelim, d, (c) => run.kaName.get(c) || c, guides, inc) : null,
   };
 }
 
@@ -82,6 +86,7 @@ export function planManual(pack, kaCodes, settings, code = null, title = '', tod
   const sections = sel.map((s) => ordered({ ...s, name: kaName.get(s.ka) || s.ka }));
   return {
     studyPlan: studyPlanFor(sections, null, settings, today), guides: [],
+    frontSheet: included(settings).feedback ? buildInstructions(included(settings)) : null,
     pupil: null, title, manual: true,
     diagnosis: { extension: false, targets, scores: {} },
     booklet: { sections },
@@ -105,7 +110,8 @@ export async function buildPdf(display, plan, settings, fonts, sources, extra = 
     const d = await PDFDocument.load(bytes);
     appendices.push({ title: g.title, file: g.file, pages: d.getPageCount() });
   }
-  const booklet = { ...plan.booklet, studyPlan: inc.plan ? plan.studyPlan : null, appendices, include: inc };
+  const booklet = { ...plan.booklet, studyPlan: inc.plan ? plan.studyPlan : null, appendices, include: inc,
+    frontSheet: inc.feedback ? plan.frontSheet || null : null };
   const layout = layoutBooklet(booklet);
   const errors = checkLayout(layout, booklet);
   if (errors.length) throw new Error('Page-reference check failed:\n' + errors.join('\n'));

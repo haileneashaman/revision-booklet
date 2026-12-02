@@ -162,7 +162,8 @@ export function paginateChecklist(tables) {
 }
 
 /**
- * Front matter: title (1), then each part that is switched on: target checklist, revision plan, contents.
+ * Front matter: title (1), then each part that is switched on: feedback or instructions page, target checklist,
+ * revision plan, contents.
  * booklet.include: {checklist, plan, contents, mi} (default all on).
  * booklet.studyPlan: {weeks} or null; booklet.appendices: [{title, pages}] added at the end.
  */
@@ -171,12 +172,13 @@ export function layoutBooklet(booklet) {
   const checklist = inc.checklist ? paginateChecklist(checklistTables(booklet.sections)) : [];
   const planPages = inc.plan && booklet.studyPlan && booklet.studyPlan.weeks.length ? paginatePlan(booklet.studyPlan.weeks).length : 0;
   let n = 2;
+  const frontSheetPage = booklet.frontSheet ? n++ : null;       // feedback (Forms) or instructions (Manual)
   const checklistStart = checklist.length ? n : null; n += checklist.length;
   const planStart = planPages ? n : null; n += planPages;
   const contentsPage = inc.contents ? n : null; if (inc.contents) n++;
   const FRONT = n - 1;
   const index = { qPages: {}, miPage: {}, qTop: {}, miTop: {}, sectionPage: [], miSectionPage: [], miStart: null,
-    checklistStart, checklistPages: checklist.length, checklist, planStart, planPages, contentsPage, appendixStart: [], include: inc };
+    frontSheetPage, checklistStart, checklistPages: checklist.length, checklist, planStart, planPages, contentsPage, appendixStart: [], include: inc };
 
   // ---- questions ----
   const qp = new Pager(FRONT + 1, 'questions');

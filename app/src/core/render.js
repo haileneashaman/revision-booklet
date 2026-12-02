@@ -125,6 +125,50 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     centre(`${n} key area${n === 1 ? '' : 's'} to revise.${ix.miStart ? ' Marking instructions are at the back.' : ''}`, PAGE.H - 120, 11, F.r, MUTED);
   }
 
+  // ---- feedback (Forms) or instructions (Manual): always one page ----
+  if (ix.frontSheetPage) {
+    const sheet = booklet.frontSheet;
+    const p = doc.addPage([PAGE.W, PAGE.H]);
+    const ML = PAGE.ML + 14, W = CW - 28;
+    const wrap = (s, size, width, font = F.r) => {
+      const out = []; let line = '';
+      for (const w of s.split(' ')) {
+        const n = line ? `${line} ${w}` : w;
+        if (line && font.widthOfTextAtSize(n, size) > width) { out.push(line); line = w; } else line = n;
+      }
+      if (line) out.push(line);
+      return out;
+    };
+    // the largest text size (11.5 pt down to 8.5 pt) that keeps everything on this page
+    const sub = info.pupilLine ? 20 : 0;
+    const measure = (fs) => {
+      let h = 34 + sub;
+      for (const b of sheet.blocks) {
+        h += 36;
+        if (b.text) h += wrap(b.text, fs, W).length * fs * 1.45 + 4;
+        for (const a of b.list || []) h += wrap(a, fs, W - 22).length * fs * 1.43 + 5;
+      }
+      return h;
+    };
+    let fs = 11.5;
+    while (fs > 8.5 && measure(fs) > CH) fs -= 0.5;
+    let top = PAGE.MT;
+    text(p, sheet.title, ML, top, 24, F.b); top += 34;
+    if (sub) { text(p, fit(info.pupilLine, F.r, 12, W), ML, top, 12, F.r, MUTED); top += sub; }
+    for (const b of sheet.blocks) {
+      top += 8;
+      text(p, b.heading, ML, top, 14, F.b); top += 20;
+      p.drawLine({ start: { x: ML, y: Y(top) }, end: { x: ML + W, y: Y(top) }, thickness: 0.6, color: RULE });
+      top += 8;
+      if (b.text) { for (const l of wrap(b.text, fs, W)) { text(p, l, ML, top, fs); top += fs * 1.45; } top += 4; }
+      (b.list || []).forEach((a, i) => {
+        text(p, `${i + 1}.`, ML, top, fs, F.b);
+        for (const l of wrap(a, fs, W - 22)) { text(p, l, ML + 22, top, fs); top += fs * 1.43; }
+        top += 5;
+      });
+    }
+  }
+
   // ---- target checklist: a table per key area, a row per question ----
   {
     const cols = [{ t: 'Question', w: CW - 45 - 60 - 110 }, { t: 'Page', w: 45 }, { t: 'Marked', w: 60 }, { t: 'Score', w: 110 }];
@@ -236,6 +280,7 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     let top = PAGE.MT + 44;
     const apps = booklet.appendices || [];
     const entries = [];
+    if (ix.frontSheetPage) entries.push([booklet.frontSheet.title, ix.frontSheetPage]);
     if (ix.checklistStart) entries.push(['Target checklist', ix.checklistStart]);
     if (ix.planStart) entries.push(['Revision plan', ix.planStart]);
     booklet.sections.forEach((s, i) => entries.push([`Section ${i + 1} — ${s.name}`, ix.sectionPage[i]]));

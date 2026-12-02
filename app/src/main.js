@@ -405,7 +405,7 @@ function stepSettings() {
       <label class="field">Holidays to skip, one per line (dd/mm/yyyy - dd/mm/yyyy)
         <textarea rows="3" data-set="holidays" placeholder="13/02/2027 - 21/02/2027" ${inc.plan && s.examDate ? '' : 'disabled'}>${esc(s.holidays)}</textarea></label>
       <div class="field">Include in booklet
-        ${[['checklist', 'Target checklist'], ['plan', 'Revision plan'], ['contents', 'Contents page'], ['mi', 'Marking instructions'],
+        ${[['feedback', manual ? 'Instructions page (how to use this booklet)' : 'Feedback page (strengths, areas for development, action points)'], ['checklist', 'Target checklist'], ['plan', 'Revision plan'], ['contents', 'Contents page'], ['mi', 'Marking instructions'],
           ...(manual ? [] : [['appendices', 'Skills guides (where a pupil lost 2+ marks on that skill)']])]
           .map(([k, n]) => `<label class="check"><input type="checkbox" data-set="include" value="${k}" ${inc[k] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}
         <span class="muted small">The title page and questions are always included. These reset to all on when the page is reloaded.</span></div>

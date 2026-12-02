@@ -171,9 +171,10 @@ test('revision plan and appendix guides: pages, contents and checks', opts, asyn
     [['C', 'calculations.pdf'], ['E', null], ['DG', 'data_and_graphs.pdf'], ['X', null]]);
   assert.equal(plan.studyPlan.weeks.length, 16);
   const { bytes, layout } = await buildPdf(pack.meta.display_name, plan, s, FONTS, new SourceCache(pack.paper), { appendixBytes });
-  assert.equal(layout.index.checklistStart, 2);
-  assert.equal(layout.index.planStart, 2 + layout.index.checklistPages, 'plan follows the checklist');
-  assert.equal(layout.frontPages, 2 + layout.index.checklistPages + layout.index.planPages);
+  assert.equal(layout.index.frontSheetPage, 2, 'feedback straight after the title page');
+  assert.equal(layout.index.checklistStart, 3);
+  assert.equal(layout.index.planStart, 3 + layout.index.checklistPages, 'plan follows the checklist');
+  assert.equal(layout.frontPages, 3 + layout.index.checklistPages + layout.index.planPages);
   assert.equal(layout.index.contentsPage, layout.frontPages);
   assert.deepEqual(layout.index.appendixStart, [layout.total + 1, layout.total + 3], 'guides follow the marking instructions');
   const out = await PDFDocument.load(bytes);
@@ -185,7 +186,7 @@ test('renders a booklet PDF', opts, async () => {
   const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
   assert.ok(bytes.length > 100000);
   assert.equal(layout.index.planPages, 1, 'a generic 6-week plan is on by default');
-  assert.equal(layout.total, 33);
+  assert.equal(layout.total, 34);
   const { PDFDocument, PDFName } = await import('pdf-lib');
   const pdf = await PDFDocument.load(bytes);
   const annots = pdf.getPages().map((p) => p.node.Annots()?.size() || 0);
@@ -202,7 +203,7 @@ test('renders a booklet PDF', opts, async () => {
 
 test('booklet title, include switches and no generated date', opts, async () => {
   const plan = planPupil(run, pupil('golden03'), DEFAULT_SETTINGS);
-  const s = { ...DEFAULT_SETTINGS, bookletTitle: 'S4 Biology Easter revision', include: { checklist: false, plan: false, contents: false, mi: false, appendices: false } };
+  const s = { ...DEFAULT_SETTINGS, bookletTitle: 'S4 Biology Easter revision', include: { feedback: false, checklist: false, plan: false, contents: false, mi: false, appendices: false } };
   const plain = planPupil(run, pupil('golden03'), s);
   assert.equal(plain.studyPlan, null);
   const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plain, s, FONTS, new SourceCache(run.pack.paper));
@@ -221,4 +222,44 @@ test('print order: each group newest paper first, specimen between 2018 and 2017
         for (let i = 1; i < g.length; i++) assert.ok(year(g[i - 1]) >= year(g[i]), `${sec.ka}: ${g[i - 1].id} before ${g[i].id}`);
     }
   }
+});
+
+test('feedback page: sections, no repeats between them, one page for every class pupil', opts, async () => {
+  const { PDFDocument } = await import('pdf-lib');
+  for (const p of klass.pupils) {
+    const plan = planPupil(run, p, DEFAULT_SETTINGS);
+    const f = plan.frontSheet;
+    assert.equal(f.title, 'Feedback');
+    assert.deepEqual(f.blocks.map((b) => b.heading), ['Strengths', 'Areas for development', 'Action points']);
+    for (const c of f.parts.strongKAs) assert.ok(!plan.diagnosis.targets.includes(c), `${p.name}: ${c} is both a strength and a target`);
+    const actions = f.blocks[2].list.join(' ');
+    for (const c of plan.diagnosis.targets) assert.ok(!actions.includes(run.kaName.get(c)), `${p.name}: action points repeat ${c}`);
+    assert.match(f.blocks[2].list.at(-1), /Talk to your teacher/);
+    assert.ok(f.blocks[2].list.some((a) => /Mark your own answers/.test(a)));
+    assert.ok(!/\d/.test(f.blocks[0].text + f.blocks[1].text), `${p.name}: no numbers in the prose: ${f.blocks[0].text} | ${f.blocks[1].text}`);
+  }
+  // the longest feedback still fits: lay out the page for every pupil and check the PDF has exactly one feedback page
+  const p = klass.pupils.reduce((a, b) => {
+    const len = (x) => JSON.stringify(planPupil(run, x, DEFAULT_SETTINGS).frontSheet).length;
+    return len(b) > len(a) ? b : a;
+  });
+  const plan = planPupil(run, p, DEFAULT_SETTINGS);
+  const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
+  assert.equal((await PDFDocument.load(bytes)).getPageCount(), layout.grandTotal);
+  assert.equal(layout.index.checklistStart, 3);
+});
+
+test('feedback switched off; parts left out when switched off; manual instructions', opts, () => {
+  const p = pupil('golden02');
+  const off = planPupil(run, p, { ...DEFAULT_SETTINGS, include: { feedback: false } });
+  assert.equal(off.frontSheet, null);
+  assert.equal(layoutBooklet({ ...off.booklet, frontSheet: off.frontSheet }).index.frontSheetPage, null);
+  const bare = planPupil(run, p, { ...DEFAULT_SETTINGS, include: { mi: false, plan: false, checklist: false } }).frontSheet.blocks[2].list.join(' ');
+  assert.ok(!/marking instructions|revision plan|checklist|rated 1 or 2/i.test(bare), bare);
+  const m = planManual(run.pack, ['CB1'], DEFAULT_SETTINGS);
+  assert.equal(m.frontSheet.title, 'How to use this booklet');
+  assert.deepEqual(m.frontSheet.blocks.map((b) => b.heading), ['About this booklet', 'How to use it', 'Exam technique']);
+  assert.match(m.frontSheet.blocks[1].list.at(-1), /Talk to your teacher/);
+  const mOff = planManual(run.pack, ['CB1'], { ...DEFAULT_SETTINGS, include: { mi: false, checklist: false, plan: false } });
+  assert.ok(!/marking instructions|checklist|revision plan/i.test(JSON.stringify(mOff.frontSheet.blocks.slice(0, 2))));
 });
