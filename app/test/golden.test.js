@@ -162,13 +162,17 @@ test('manual booklet: chosen key areas in course order, no pupil data, checks pa
 test('revision plan and appendix guides: pages, contents and checks', opts, async () => {
   const { PDFDocument } = await import('pdf-lib');
   const guidePdf = async (n) => { const d = await PDFDocument.create(); for (let i = 0; i < n; i++) d.addPage([595.28, 841.89]); return d.save(); };
-  const appendixBytes = { 'calculations.pdf': await guidePdf(2), 'data_and_graphs.pdf': await guidePdf(1) };
-  const pack = { ...run.pack, meta: { ...run.pack.meta, appendices: { C: 'calculations.pdf', D: 'data_and_graphs.pdf', G: 'data_and_graphs.pdf' } } };
+  const appendixBytes = { 'avg.pdf': await guidePdf(2), 'line.pdf': await guidePdf(1), 'ratio.pdf': await guidePdf(1) };
+  // synthetic links: every written question uses Line graphs, every MCQ Average; Pie charts is not in the pack
+  const bank = run.pack.bank.map((q) => ({ ...q, guides: q.type === 'MCQ' ? ['Average'] : ['Line graphs', 'Pie charts'] }));
+  const guides = [{ name: 'Average', title: 'Calculating an Average', file: 'avg.pdf' },
+    { name: 'Line graphs', title: 'Drawing Line Graphs', file: 'line.pdf' }, { name: 'Ratios', title: 'Ratios', file: 'ratio.pdf' }];
+  const pack = { ...run.pack, bank, meta: { ...run.pack.meta, guides } };
   const r2 = { ...run, pack };
   const s = { ...DEFAULT_SETTINGS, examDate: '2027-05-04', holidays: '13/02/2027 - 21/02/2027\n03/04/2027 - 18/04/2027' };
-  const plan = planPupil(r2, pupil('golden02'), s, null, new Date(2027, 0, 20));     // all zero: every guide applies
-  assert.deepEqual(plan.guides.map((g) => [g.key, g.file]),
-    [['C', 'calculations.pdf'], ['E', null], ['DG', 'data_and_graphs.pdf'], ['X', null]]);
+  const plan = planPupil(r2, pupil('golden02'), s, null, new Date(2027, 0, 20));
+  assert.deepEqual(plan.guides.map((g) => [g.name, g.file]),
+    [['Average', 'avg.pdf'], ['Line graphs', 'line.pdf'], ['Pie charts', null]], 'relevant guides only; Ratios not linked');
   assert.equal(plan.studyPlan.weeks.length, 16);
   const { bytes, layout } = await buildPdf(pack.meta.display_name, plan, s, FONTS, new SourceCache(pack.paper), { appendixBytes });
   assert.equal(layout.index.frontSheetPage, 2, 'feedback straight after the title page');
@@ -177,8 +181,22 @@ test('revision plan and appendix guides: pages, contents and checks', opts, asyn
   assert.equal(layout.frontPages, 3 + layout.index.checklistPages + layout.index.planPages);
   assert.equal(layout.index.contentsPage, layout.frontPages);
   assert.deepEqual(layout.index.appendixStart, [layout.total + 1, layout.total + 3], 'guides follow the marking instructions');
+  assert.deepEqual(layout.index.guideStart, { Average: layout.total + 1, 'Line graphs': layout.total + 3 });
+  const nQ = plan.booklet.sections.flatMap((x) => [...x.mcq, ...x.written, ...x.skills]);
+  assert.equal(layout.index.guideQs.Average.length, nQ.filter((q) => q.type === 'MCQ').length);
   const out = await PDFDocument.load(bytes);
   assert.equal(out.getPageCount(), layout.grandTotal);
+  const { PDFName } = await import('pdf-lib');
+  const pages = out.getPages();
+  const dest = (a) => pages.findIndex((p) => p.ref.toString() === out.context.lookup(a).lookup(PDFName.of('Dest')).get(0).toString()) + 1;
+  // every question page with a question links to a guide; guide pages link back to question pages
+  const qLinks = pages[layout.index.sectionPage[0] - 1].node.Annots().asArray().map(dest);
+  assert.ok(qLinks.includes(layout.total + 1) || qLinks.includes(layout.total + 3), 'Skills support link on the first question page');
+  for (const n of [layout.total + 1, layout.total + 2, layout.total + 3]) {
+    const back = pages[n - 1].node.Annots()?.asArray().map(dest) || [];
+    assert.ok(back.length >= 1 && back.length <= 12, `back links on guide page ${n}`);
+    assert.ok(back.every((b) => b > layout.frontPages && b <= layout.total), 'back links go to question pages');
+  }
 });
 
 test('renders a booklet PDF', opts, async () => {

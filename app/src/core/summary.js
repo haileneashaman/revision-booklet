@@ -249,7 +249,7 @@ export async function renderSummary(data, fonts) {
   if (iss.unmatchedRows.length) bullets.push(`Prelim questions with no column in the export: ${iss.unmatchedRows.join(', ')}.`);
   for (const w of iss.warnings) bullets.push(w);
   for (const f of data.failures || []) bullets.push(`Booklet not made for ${f.name}: ${f.error}`);
-  for (const m of data.missingAppendices || []) bullets.push(`Appendix guide missing from the pack: ${m}. Booklets were made without it.`);
+  for (const m of data.missingAppendices || []) bullets.push(`Skills guide "${m}" is linked in the mapping workbook but missing from the pack. Booklets were made without it.`);
   if (!bullets.length) para('None.', 10, F.r, MUTED);
   for (const b of bullets) { para(`•  ${b}`, 9.5); y += 2; }
   y += 10;

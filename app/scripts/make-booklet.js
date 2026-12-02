@@ -23,11 +23,13 @@ async function main() {
   for (const p of pupils) {
     const t0 = Date.now();
     const plan = planPupil(run, p, settings);
-    const { bytes, layout } = await buildPdf(pack.meta.display_name, plan, settings, FONTS, sources, { date: new Date(2026, 11, 1) });
+    const appendixBytes = {};
+    for (const g of plan.guides || []) if (g.file) appendixBytes[g.file] = await pack.appendix(g.file);
+    const { bytes, layout } = await buildPdf(pack.meta.display_name, plan, settings, FONTS, sources, { date: new Date(2026, 11, 1), appendixBytes });
     const f = path.join(out, p.email.split('@')[0] + '.pdf');
     fs.writeFileSync(f, bytes);
     console.log(`${p.name}: ${plan.diagnosis.extension ? 'Extension ' : ''}${plan.diagnosis.targets.join(', ')}; ` +
-      `${layout.total} pages, ${(bytes.length / 1e6).toFixed(2)} MB, ${Date.now() - t0} ms`);
+      `guides: ${(plan.guides || []).map((g) => g.name).join(', ') || 'none'}; ${layout.grandTotal} pages, ${(bytes.length / 1e6).toFixed(2)} MB, ${Date.now() - t0} ms`);
   }
 }
 main().catch((e) => { console.error(e); process.exit(1); });

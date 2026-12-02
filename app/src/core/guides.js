@@ -1,43 +1,31 @@
-// Appendix skills guides (brief section 10.7).
-// A pupil gets a guide when they lose 2 or more marks on prelim rows tagged with that skill.
-// D and G share the data and graphs guide (a row tagged with both counts once).
-// pack.json maps skill tags to PDFs in appendices/; a guide missing from the pack is skipped
-// and reported in the teacher summary.
+// Skills guides at the back of the booklet (brief section 10.7).
+// The pack lists its guides in pack.json "guides": [{name, title, file}]. Questions link to them by
+// name in the mapping workbook's "Skills guides" column (q.guides).
+// - Relevant (default): a guide is included when a question in this booklet links to it
+// - All: every guide in the pack
+// Unticked guides (settings.guidesOff) are never included and get no links.
+import { sectionQuestions } from './layout.js';
 
-export const GUIDES = [
-  { key: 'C', tags: ['C'], title: 'Calculations guide' },
-  { key: 'E', tags: ['E'], title: 'Experimental design guide' },
-  { key: 'DG', tags: ['D', 'G'], title: 'Data and graphs guide' },
-  { key: 'X', tags: ['X'], title: 'Extended response guide' },
-];
+/** Every question in a booklet, in print order. */
+export const bookletQuestions = (sections) => sections.flatMap((s) => (s.empty ? [] : sectionQuestions(s)));
 
-/** Marks lost per guide, from the pupil's answered prelim rows. */
-export function guideLosses(pupil, prelim) {
-  const out = {};
-  for (const g of GUIDES) {
-    let lost = 0;
-    for (const r of prelim) {
-      if (!r.skills.some((t) => g.tags.includes(t))) continue;
-      const v = pupil.scores[r.id];
-      if (v === null || v === undefined) continue;
-      lost += r.marks - v;
-    }
-    out[g.key] = lost;
-  }
+/**
+ * Guides for one booklet, in pack order: [{name, title, file|null}].
+ * file is null when a question names a guide the pack does not have (the booklet skips it;
+ * the teacher summary lists it).
+ */
+export function bookletGuides(sections, packGuides = [], settings = {}) {
+  const off = new Set(settings.guidesOff || []);
+  const linked = new Set(bookletQuestions(sections).flatMap((q) => q.guides || []));
+  const pool = settings.guideMode === 'all' ? packGuides : packGuides.filter((g) => linked.has(g.name));
+  const out = pool.filter((g) => !off.has(g.name)).map((g) => ({ name: g.name, title: g.title, file: g.file }));
+  const known = new Set(packGuides.map((g) => g.name));
+  for (const n of linked) if (!known.has(n) && !off.has(n)) out.push({ name: n, title: n, file: null });
   return out;
 }
 
-/** The pack's PDF for a guide, from pack.json "appendices" (tag -> file). */
-export function guideFile(g, appendices = {}) {
-  for (const t of g.tags) if (appendices[t]) return appendices[t];
-  return null;
-}
-
-/**
- * Guides for one pupil: [{key, title, file|null}] in GUIDES order.
- * file is null when the pack has no PDF for it yet (the booklet skips it).
- */
-export function pupilGuides(pupil, prelim, appendices, minLost = 2) {
-  const lost = guideLosses(pupil, prelim);
-  return GUIDES.filter((g) => lost[g.key] >= minLost).map((g) => ({ key: g.key, title: g.title, file: guideFile(g, appendices) }));
+/** The guides a question links to that are in this booklet, in the booklet's guide order. */
+export function questionGuides(q, appendices) {
+  const own = new Set(q.guides || []);
+  return appendices.filter((a) => own.has(a.name));
 }

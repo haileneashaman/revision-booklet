@@ -279,7 +279,18 @@ export function layoutBooklet(booklet) {
   for (const p of pages) p.refs = [...p.refs].sort((a, b) => a - b);
   const total = pages.length ? pages[pages.length - 1].n : FRONT;
   let next = total + 1;
-  for (const a of booklet.appendices || []) { index.appendixStart.push(next); next += a.pages; }
+  // skills guides: where each starts, and the questions in this booklet that link to it (print order)
+  index.guideStart = {};
+  index.guideQs = {};
+  for (const a of booklet.appendices || []) {
+    index.appendixStart.push(next);
+    if (a.name) {
+      index.guideStart[a.name] = next;
+      index.guideQs[a.name] = booklet.sections.flatMap((sec) => (sec.empty ? [] : sectionQuestions(sec)))
+        .filter((q) => (q.guides || []).includes(a.name)).map((q) => ({ id: q.id, label: questionLabel(q) }));
+    }
+    next += a.pages;
+  }
   return { frontPages: FRONT, pages, index, total, grandTotal: next - 1 };
 }
 

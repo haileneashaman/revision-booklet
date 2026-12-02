@@ -1,0 +1,16 @@
+[
+  {"name": "Average", "title": "Calculating an Average", "file": "Appendix_Calculating_an_Average.pdf"},
+  {"name": "Average change", "title": "Calculating an Average Change", "file": "Appendix_Calculating_Average_Change.pdf"},
+  {"name": "Percentage change", "title": "Calculating a Percentage Change", "file": "Appendix_Calculating_Percentage_Change.pdf"},
+  {"name": "Expressing as a percentage", "title": "Expressing a Number as a Percentage", "file": "Appendix_Expressing_a_Number_as_a_Percentage.pdf"},
+  {"name": "Percentage of a quantity", "title": "Calculating the Percentage of a Quantity", "file": "Appendix_Percentage_of_a_Quantity.pdf"},
+  {"name": "Ratios", "title": "Simplifying Ratios", "file": "Appendix_Simplifying_Ratios.pdf"},
+  {"name": "Reading tables", "title": "Reading Information from Tables", "file": "Appendix_Reading_Information_from_Tables.pdf"},
+  {"name": "Describing relationships", "title": "Describing Relationships from Graphs and Tables", "file": "Appendix_Describing_Relationships_Graphs_and_Tables.pdf"},
+  {"name": "Drawing tables", "title": "Drawing Tables", "file": "Appendix_Drawing_Tables.pdf"},
+  {"name": "Line graphs", "title": "Drawing Line Graphs", "file": "Appendix_Drawing_Line_Graphs.pdf"},
+  {"name": "Bar graphs", "title": "Drawing Bar Graphs", "file": "Appendix_Drawing_Bar_Graphs.pdf"},
+  {"name": "Pie charts", "title": "Drawing Pie Charts", "file": "Appendix_Drawing_Pie_Charts.pdf"},
+  {"name": "Experimental design", "title": "Experimental Design", "file": "Appendix_Experimental_Design.pdf"},
+  {"name": "Writing a conclusion", "title": "Writing a Conclusion", "file": "Appendix_Writing_a_Conclusion.pdf"}
+]

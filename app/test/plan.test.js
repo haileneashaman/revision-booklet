@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildStudyPlan, parseHolidays, parseDate } from '../src/core/plan.js';
-import { pupilGuides, guideLosses } from '../src/core/guides.js';
+import { bookletGuides, questionGuides } from '../src/core/guides.js';
 
 const d = (s) => parseDate(s);
 const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
@@ -62,23 +62,21 @@ test('Study plan: equal shares when nothing was lost, short runs and past deadli
   assert.match(buildStudyPlan([{ ka: 'A', lost: 1 }], { today: d('2027-05-10'), deadline: d('2027-05-04'), holidays: [] }).warnings[0], /before this week/);
 });
 
-const PRELIM = [
-  { id: 'q1', marks: 2, skills: ['C'] },
-  { id: 'q2', marks: 3, skills: ['K', 'C'] },
-  { id: 'q3', marks: 2, skills: ['D', 'G'] },
-  { id: 'q4', marks: 2, skills: ['G'] },
-  { id: 'q5', marks: 4, skills: ['X'] },
-  { id: 'q6', marks: 3, skills: ['E'] },
+const PACK_GUIDES = [
+  { name: 'Average', title: 'Calculating an Average', file: 'a.pdf' },
+  { name: 'Line graphs', title: 'Drawing Line Graphs', file: 'l.pdf' },
+  { name: 'Ratios', title: 'Ratios', file: 'r.pdf' },
+];
+const SECTIONS = [
+  { mcq: [{ id: 'm1', guides: ['Line graphs'] }], written: [{ id: 'w1', guides: ['Average', 'Pie charts'] }], skills: [] },
+  { empty: true, mcq: [], written: [{ id: 'x', guides: ['Ratios'] }], skills: [] },     // empty sections print nothing
 ];
 
-test('Guides: 2+ marks lost on a skill, D and G together, blanks ignored, missing PDFs flagged', () => {
-  const pupil = { scores: { q1: 1, q2: 2, q3: 1, q4: 1, q5: 3, q6: null } };
-  assert.deepEqual(guideLosses(pupil, PRELIM), { C: 2, E: 0, DG: 2, X: 1 });
-  const g = pupilGuides(pupil, PRELIM, { C: 'calculations.pdf', D: 'data_and_graphs.pdf', G: 'data_and_graphs.pdf' });
-  assert.deepEqual(g, [
-    { key: 'C', title: 'Calculations guide', file: 'calculations.pdf' },
-    { key: 'DG', title: 'Data and graphs guide', file: 'data_and_graphs.pdf' },
-  ]);
-  const none = pupilGuides(pupil, PRELIM, {});
-  assert.deepEqual(none.map((x) => x.file), [null, null], 'qualifies, but the pack has no PDFs yet');
+test('Guides: relevant to the booklet, pack order, unticked dropped, missing flagged', () => {
+  assert.deepEqual(bookletGuides(SECTIONS, PACK_GUIDES, {}).map((g) => [g.name, g.file]),
+    [['Average', 'a.pdf'], ['Line graphs', 'l.pdf'], ['Pie charts', null]]);
+  assert.deepEqual(bookletGuides(SECTIONS, PACK_GUIDES, { guideMode: 'all', guidesOff: ['Line graphs', 'Pie charts'] }).map((g) => g.name),
+    ['Average', 'Ratios']);
+  const inBooklet = bookletGuides(SECTIONS, PACK_GUIDES, { guidesOff: ['Average'] });
+  assert.deepEqual(questionGuides(SECTIONS[0].written[0], inBooklet).map((g) => g.name), ['Pie charts'], 'unticked: no link');
 });

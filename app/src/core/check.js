@@ -45,6 +45,13 @@ export function checkLayout(layout, booklet) {
   }
   // every page number is used exactly once, in order
   layout.pages.forEach((p, i) => { if (p.n !== layout.frontPages + 1 + i) errors.push(`Page numbering breaks at page ${p.n}.`); });
+  // skills guides: each starts after the last booklet page, and every "Back to your questions" entry has a target
+  for (const [name, n] of Object.entries(layout.index.guideStart || {})) {
+    if (!(n > layout.total && n <= layout.grandTotal)) errors.push(`Skills guide ${name}: start page ${n} is outside the guides.`);
+    for (const q of layout.index.guideQs[name] || []) {
+      if (!layout.index.qTop[q.id]) errors.push(`Skills guide ${name}: ${q.id} has no page to link back to.`);
+    }
+  }
   if (mi && layout.index.miStart !== layout.pages.find((p) => p.kind === 'mi')?.n) errors.push('Contents: marking instructions start page is wrong.');
   return errors;
 }

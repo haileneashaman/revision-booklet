@@ -38,7 +38,7 @@ export function skillScores(pupil, prelim) {
 
 /**
  * The feedback page for one pupil.
- * diagnosis: {targets, development, consolidation, scores}; kaName(code) -> name; guides: [{title, file}];
+ * diagnosis: {targets, development, consolidation, scores}; kaName(code) -> name; guides: [{name, title, file}];
  * include: {checklist, plan, mi, appendices}; sections: the booklet's sections ({ka, focus}), for the wording
  * Returns {title, blocks: [{heading, text | list}], parts: {strongKAs, strongSkills, weakSkills, notCovered}}
  */
@@ -98,7 +98,7 @@ export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include,
     actions.push(`Mark your own answers with the marking instructions at the back. This helps you learn the answers examiners expect.${include.checklist ? ' Then write your score in the target checklist.' : ''}`);
   }
   for (const t of weakSkills) actions.push(SKILL[t].tip);
-  if (include.appendices) for (const g of guides || []) if (g.file) actions.push(`Read the ${g.title.toLowerCase()} at the back of this booklet before you start those questions.`);
+  if (include.appendices && (guides || []).some((g) => g.file)) actions.push('Where a question has a Skills support link, read that guide at the back of this booklet first.');
   if (blanks) actions.push('In the exam, answer every question, even if you are unsure. A partly correct answer can still get marks.');
   if (include.plan) actions.push(`Follow your revision plan.${include.checklist ? ' When a section is finished, rate your confidence again and go back to any section you rated 1 or 2.' : ''}`);
   else if (include.checklist) actions.push('When a section is finished, rate your confidence again and go back to any section you rated 1 or 2.');
@@ -116,12 +116,13 @@ export function buildFeedback(pupil, prelim, diagnosis, kaName, guides, include,
   };
 }
 
-/** The Manual-mode instructions page. include: {checklist, plan, mi} */
-export function buildInstructions(include) {
+/** The Manual-mode instructions page. include: {checklist, plan, mi, appendices}; guides: the booklet has skills guides */
+export function buildInstructions(include, guides = false) {
   const steps = [
     'Work through the sections in order, or start with the section your teacher tells you to.',
     'Answer each question fully, as you would in the exam. Show your working in calculations.',
   ];
+  if (include.appendices && guides) steps.push('Where a question has a Skills support link, read that guide at the back of this booklet first.');
   if (include.mi) {
     steps.push('Mark your own answers with the marking instructions at the back. This helps you learn the answers examiners expect.');
     if (include.checklist) steps.push('Write your score for each question in the target checklist, and circle your confidence for each key area.');
@@ -134,7 +135,8 @@ export function buildInstructions(include) {
     blocks: [
       { heading: 'About this booklet', text: `This booklet has past paper questions for the key areas ${include.contents ? 'listed in the contents' : 'in its sections'}. Each section covers one key area. ` +
         'Multiple choice questions come first, then written questions, then skills questions set in the context of that key area.' +
-        (include.mi ? ' The marking instructions are at the back.' : '') },
+        (include.mi ? ' The marking instructions are at the back.' : '') +
+        (include.appendices && guides ? ' Skills guides are at the very end.' : '') },
       { heading: 'How to use it', list: steps },
       { heading: 'Exam technique', list: ['C', 'D', 'E', 'X'].map((t) => SKILL[t].tip) },
     ],

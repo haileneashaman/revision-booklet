@@ -62,6 +62,7 @@ export function readMapping(wb) {
         similarTo: clean(r['Similar to']),
         sharedStem: clean(r['Shared stem']),
         mcqAnswer: clean(r['MCQ answer']),
+        guides: clean(r['Skills guides']).split(';').map((g) => g.trim()).filter(Boolean),
       });
     }
   }

@@ -5,7 +5,7 @@ import { layoutBooklet } from './layout.js';
 import { checkLayout } from './check.js';
 import { renderBooklet } from './render.js';
 import { buildStudyPlan, parseDate, parseHolidays } from './plan.js';
-import { pupilGuides } from './guides.js';
+import { bookletGuides } from './guides.js';
 import { buildFeedback, buildInstructions } from './feedback.js';
 import { PDFDocument } from 'pdf-lib';
 
@@ -36,6 +36,8 @@ export const DEFAULT_SETTINGS = {
   holidays: '',                 // one range per line: 13/02/2027 - 21/02/2027 (deadline plans only)
   sessionsPerWeek: 3,
   planWeeks: 6,                 // generic plan length when there is no deadline
+  guideMode: 'relevant',        // skills guides: 'relevant' (linked from a question in the booklet) | 'all'
+  guidesOff: [],                // guide names the teacher has unticked
   include: { ...INCLUDE },      // parts of the booklet (not remembered between visits)
 };
 
@@ -70,7 +72,7 @@ export function planPupil(run, pupil, settings, code = null, today = new Date())
   const sections = sel.map((s) => ordered({ ...s, name: run.kaName.get(s.ka) || s.ka, focus: d.focusOf[s.ka] || 'development' }));
   const inc = included(settings);
   const kinds = new Set(sections.map((s) => s.focus));
-  const guides = inc.appendices ? pupilGuides(pupil, run.prelim, run.pack.meta.appendices || {}) : [];
+  const guides = inc.appendices ? bookletGuides(sections, run.pack.meta.guides, settings) : [];
   return {
     pupil, diagnosis: d, booklet: { sections, grouped: kinds.size > 1 }, code: settings.selectionMode === 'random' ? code : null,
     studyPlan: studyPlanFor(sections, d.scores, settings, today),
@@ -89,9 +91,11 @@ export function planManual(pack, kaCodes, settings, code = null, title = '', tod
   const kaName = new Map(pack.meta.key_areas.map((k) => [k.code, k.name]));
   const sel = selectBooklet(pack.bank, targets, pack.current, new Set(), settings, code, settings.skillTypes);
   const sections = sel.map((s) => ordered({ ...s, name: kaName.get(s.ka) || s.ka }));
+  const inc = included(settings);
+  const guides = inc.appendices ? bookletGuides(sections, pack.meta.guides, settings) : [];
   return {
-    studyPlan: studyPlanFor(sections, null, settings, today), guides: [],
-    frontSheet: included(settings).feedback ? buildInstructions(included(settings)) : null,
+    studyPlan: studyPlanFor(sections, null, settings, today), guides,
+    frontSheet: inc.feedback ? buildInstructions(inc, guides.some((g) => g.file)) : null,
     pupil: null, title, manual: true,
     diagnosis: { extension: false, targets, scores: {} },
     booklet: { sections },
@@ -122,7 +126,7 @@ export async function buildPdf(display, plan, settings, fonts, sources, extra = 
     const bytes = g.file && extra.appendixBytes?.[g.file];
     if (!bytes) continue;
     const d = await PDFDocument.load(bytes);
-    appendices.push({ title: g.title, file: g.file, pages: d.getPageCount() });
+    appendices.push({ name: g.name, title: g.title, file: g.file, pages: d.getPageCount() });
   }
   const booklet = { ...plan.booklet, studyPlan: inc.plan ? plan.studyPlan : null, appendices, include: inc,
     frontSheet: inc.feedback ? plan.frontSheet || null : null };

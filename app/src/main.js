@@ -113,7 +113,7 @@ async function appendixBytes(plans) {
 /** Guides some pupils qualify for but the pack has no PDF for yet. */
 function missingGuides(plans) {
   const m = new Set();
-  for (const p of plans) for (const g of p.guides || []) if (!g.file) m.add(g.title);
+  for (const p of plans) for (const g of p.guides || []) if (!g.file) m.add(g.name);
   return [...m];
 }
 
@@ -355,7 +355,7 @@ function stepData() {
         <label class="button ${S.prelim ? '' : 'disabled'}">${S.formsFile ? 'Change…' : 'Choose…'}<input type="file" accept=".xlsx,.csv" data-act="forms" ${S.prelim ? '' : 'disabled'} hidden></label>
         ${f && !f.needsMapping ? `<p class="ok">${esc(S.formsFile)}: ${f.pupils.length} pupils.</p>` : ''}</div>
     </div>
-    ${na.length ? `<p class="warn">This prelim cannot diagnose: ${esc(na.map((c) => `${c} ${kaName(c)}`).join(', '))}. Use the Manual page for these when it is ready.</p>` : ''}
+    ${na.length ? `<p class="warn">This prelim cannot diagnose: ${esc(na.map((c) => `${c} ${kaName(c)}`).join(', '))}. Use Manual mode to make booklets for these.</p>` : ''}
     ${f ? (f.needsMapping ? mappingView(f) : issuesView(f)) : ''}
     <p class="muted small">Pupil results stay on this computer. Nothing is uploaded or saved, and they are cleared when you close or reload the page.</p>
   </section>`;
@@ -419,13 +419,27 @@ function stepSettings() {
         <textarea rows="3" data-set="holidays" placeholder="13/02/2027 - 21/02/2027" ${inc.plan && s.examDate ? '' : 'disabled'}>${esc(s.holidays)}</textarea></label>
       <div class="field">Include in booklet
         ${[['feedback', manual ? 'Instructions page (how to use this booklet)' : 'Feedback page (strengths, areas for development, action points)'], ['checklist', 'Target checklist'], ['plan', 'Revision plan'], ['contents', 'Contents page'], ['mi', 'Marking instructions'],
-          ...(manual ? [] : [['appendices', 'Skills guides (where a pupil lost 2+ marks on that skill)']])]
+          ['appendices', 'Skills guides']]
           .map(([k, n]) => `<label class="check"><input type="checkbox" data-set="include" value="${k}" ${inc[k] ? 'checked' : ''}> ${esc(n)}</label>`).join('')}
         <span class="muted small">The title page and questions are always included. These reset to all on when the page is reloaded.</span></div>
+      ${guidesView(s, inc)}
       <div class="field">School crest (PNG or JPG)
         <span class="row"><label class="button">${S.crest ? 'Change…' : 'Upload…'}<input type="file" accept="image/png,image/jpeg" data-act="crest" hidden></label>
         ${S.crest ? '<button class="quiet" data-act="removecrest">Remove crest</button>' : '<span class="muted">None</span>'}</span></div>
     </div></section>`;
+}
+
+/** Skills guide settings (brief 10.7): which guides to add, and a tick list of the pack's guides. */
+function guidesView(s, inc) {
+  const gs = S.pack.meta.guides || [];
+  if (!gs.length) return inc.appendices ? '<div class="field">Skills guides <span class="muted small">This pack has no skills guides.</span></div>' : '';
+  const off = new Set(s.guidesOff || []);
+  const dis = inc.appendices ? '' : 'disabled';
+  return `<div class="field wide">Skills guides
+    <label class="radio"><input type="radio" name="guideMode" data-set="guideMode" value="relevant" ${s.guideMode !== 'all' ? 'checked' : ''} ${dis}> Relevant: only guides linked from a question in the booklet</label>
+    <label class="radio"><input type="radio" name="guideMode" data-set="guideMode" value="all" ${s.guideMode === 'all' ? 'checked' : ''} ${dis}> All ticked guides, in every booklet</label>
+    <div class="guides">${gs.map((g) => `<label class="check"><input type="checkbox" data-set="guideOn" value="${esc(g.name)}" ${off.has(g.name) ? '' : 'checked'} ${dis}> ${esc(g.title)}</label>`).join('')}</div>
+    <span class="muted small">Questions get a "Skills support" link to each ticked guide they use. Unticked guides are never added and get no links.</span></div>`;
 }
 
 function coverageView(plans, seen, countLabel = 'Pupils targeting') {
@@ -459,9 +473,13 @@ function planNotes(plans) {
     const weeks = plans[0]?.studyPlan?.weeks.length || 0;
     if (weeks) out.push(`<p class="muted small">Each booklet includes a ${weeks}-week revision plan${s.examDate ? ' to the completion deadline' : ' (numbered weeks)'}.</p>`);
   }
-  if (S.mode !== 'manual' && inc.appendices) {
+  if (inc.appendices) {
     const miss = missingGuides(plans);
-    if (miss.length) out.push(`<p class="muted small">Some pupils qualify for guides that are not in the pack yet (${esc(miss.join(', '))}). Their booklets are made without them; the teacher summary lists this.</p>`);
+    if (miss.length) out.push(`<p class="muted small">Some questions link to guides that are not in the pack (${esc(miss.join(', '))}). Booklets are made without them${S.mode === 'manual' ? '' : '; the teacher summary lists this'}.</p>`);
+    if (S.mode === 'manual' && plans[0]) {
+      const g = plans[0].guides.filter((x) => x.file).map((x) => x.name);
+      out.push(`<p class="muted small">${g.length ? `Skills guides at the back: ${esc(g.join(', '))}.` : 'No skills guides apply to this booklet.'}</p>`);
+    }
   }
   return out.join('');
 }
@@ -486,7 +504,8 @@ async function generateManual() {
   if (!plan) return;
   setBusy('Making the booklet…');
   try {
-    const { bytes } = await buildPdf(S.pack.meta.display_name, plan, S.settings, await loadFonts(), S.sources, { crest: S.crest });
+    const { bytes } = await buildPdf(S.pack.meta.display_name, plan, S.settings, await loadFonts(), S.sources,
+      { crest: S.crest, appendixBytes: await appendixBytes([plan]) });
     const name = `${S.settings.manualTitle || 'Revision booklet'} - ${S.pack.meta.display_name} - ${plan.code || `Set ${S.settings.set}`}.pdf`;
     download(bytes, safeName(name), 'application/pdf');
   } catch (e) { return fail(e); }
@@ -500,9 +519,9 @@ function stepPreview() {
     const short = secs.filter((s) => s.shortMcq || s.shortWritten).map((s) => s.ka);
     const targets = secs.map((s) => `<span class="ka${s.focus === 'strength' ? ' strong' : ''}" title="${esc(kaName(s.ka))}${s.focus === 'strength' ? ' (strength)' : ''}">${esc(s.ka)}</span>`).join(' ');
     const counts = secs.map((s) => `${s.mcq.length}+${s.written.length}${s.skills.length ? `+${s.skills.length}` : ''}`).join(', ');
-    const guides = (p.guides || []).filter((g) => g.file).map((g) => g.title.replace(' guide', ''));
+    const guides = (p.guides || []).filter((g) => g.file).map((g) => g.name);
     const notes = [p.diagnosis.extension ? '<span class="tag">Extension</span>' : '', p.diagnosis.consolidation ? '<span class="tag">Consolidation</span>' : '',
-      guides.length ? `<span class="muted" title="Skills guides added at the back">Guides: ${esc(guides.join(', '))}</span>` : '',
+      guides.length ? `<span class="muted" title="Skills guides added at the back: ${esc(guides.join(', '))}">${guides.length} guide${guides.length === 1 ? '' : 's'}</span>` : '',
       p.pupil.missing.length ? `<span class="muted">${p.pupil.missing.length} missing</span>` : '',
       short.length ? `<span class="warn">Pool short: ${esc(short.join(', '))}</span>` : ''].filter(Boolean).join(' ');
     const er = secs.filter((s) => s.extraER).length;
@@ -579,6 +598,12 @@ app.addEventListener('change', (ev) => {
   else if (set === 'sessionsPerWeek') onSetting('sessionsPerWeek', num(t.value, 1, 14, 3));
   else if (set === 'holidays') onSetting('holidays', t.value.slice(0, 2000));
   else if (set === 'include') onSetting('include', { ...included(S.settings), [t.value]: t.checked });
+  else if (set === 'guideMode') onSetting('guideMode', t.value === 'all' ? 'all' : 'relevant');
+  else if (set === 'guideOn') {
+    const off = new Set(S.settings.guidesOff || []);
+    if (t.checked) off.delete(t.value); else off.add(t.value);
+    onSetting('guidesOff', [...off]);
+  }
   else if (set === 'planWeeks') onSetting('planWeeks', num(t.value, 1, 52, 6));
   else if (set === 'bookletTitle') onSetting('bookletTitle', t.value.slice(0, 80));
 });

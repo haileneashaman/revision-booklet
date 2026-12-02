@@ -3,7 +3,7 @@
 // then the crop's masks are painted white over page furniture.
 import { PDFDocument, PDFName, rgb, pushGraphicsState, popGraphicsState, rectangle, clip, endPath } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { PAGE, CW, CH, refParts, paginatePlan, planRowHeight, PLAN, CHECK, groupStart } from './layout.js';
+import { PAGE, CW, CH, sectionQuestions, refParts, paginatePlan, planRowHeight, PLAN, CHECK, groupStart } from './layout.js';
 import { ukShortDate } from './plan.js';
 
 const INK = rgb(0.11, 0.11, 0.1);
@@ -312,7 +312,38 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     }
   }
 
+  // "Back to your questions" box (brief 10.7): up to 12 linking questions in two columns, then the back-key tip.
+  // Drawn in the guide page's own coordinates, 12 pt above its bottom edge.
+  const BACK_MAX = 12;
+  function backBox(page, qs) {
+    const { width } = page.getSize();
+    const bx = page.getMediaBox?.() || { x: 0, y: 0 };
+    const rows = Math.ceil(Math.min(qs.length, BACK_MAX) / 2);
+    const more = qs.length > BACK_MAX;
+    const h = 20 + Math.max(rows, 1) * 12 + (more ? 12 : 0) + 16;
+    const left = bx.x + PAGE.ML, w = width - PAGE.ML - PAGE.MR;
+    const yBottom = bx.y + 12;
+    const T = (top) => yBottom + h - top;                           // box-relative top -> page y
+    page.drawRectangle({ x: left, y: yBottom, width: w, height: h, color: rgb(1, 1, 1), borderColor: LINK, borderWidth: 0.8 });
+    const put = (s, x, top, size, font, color) => page.drawText(s, { x, y: T(top + size), size, font, color });
+    put('Back to your questions', left + 8, 5, 10, F.b, INK);
+    if (!qs.length) put('No question in this booklet links to this guide.', left + 8, 20, 8.5, F.i, MUTED);
+    const colW = (w - 16) / 2;
+    qs.slice(0, BACK_MAX).forEach((q, i) => {
+      const to = ix.qTop[q.id];
+      const x = left + 8 + (i % 2) * colW, top = 20 + Math.floor(i / 2) * 12;
+      const s = fit(`${q.label} (page ${to?.n ?? '?'})`, F.r, 8.5, colW - 8);
+      put(s, x, top, 8.5, F.r, LINK);
+      const sw = F.r.widthOfTextAtSize(s, 8.5);
+      page.drawLine({ start: { x, y: T(top + 10) }, end: { x: x + sw, y: T(top + 10) }, thickness: 0.4, color: LINK });
+      if (to) links.push({ page, rect: [x - 1, T(top + 11), x + sw + 1, T(top - 2)], to });
+    });
+    if (more) put(`and ${qs.length - BACK_MAX} more`, left + 8, 20 + rows * 12, 8.5, F.i, MUTED);
+    put('Or use your PDF viewer\'s back key: Alt + \u2190 on Windows, Cmd + [ on a Mac.', left + 8, h - 14, 8, F.i, MUTED);
+  }
+
   // ---- questions and marking instructions ----
+  const qById = new Map(booklet.sections.flatMap((sec) => (sec.empty ? [] : sectionQuestions(sec))).map((q) => [q.id, q]));
   const pageQs = (n) => Object.keys(ix.qPages).filter((id) => ix.qPages[id].includes(n));
   for (const pg of layout.pages) {
     const p = doc.addPage([PAGE.W, PAGE.H]);
@@ -328,6 +359,22 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
       } else if (op.t === 'group') text(p, op.text, op.x, op.y + 4, 13, F.b, MUTED);
       else if (op.t === 'label') {
         text(p, op.text, op.x, op.y + 4, 11, F.b);
+        if (pg.kind === 'questions' && op.qid) {                   // skills support: links to its guides
+          const gs = (qById.get(op.qid)?.guides || []).filter((n) => ix.guideStart?.[n]);
+          if (gs.length) {
+            const sep = ', ', fs = 9;
+            const room = CW - F.b.widthOfTextAtSize(op.text, 11) - 24;
+            const lead = 'Skills support: ';
+            const wAll = F.r.widthOfTextAtSize(lead, fs) + gs.reduce((a, n, i) => a + F.r.widthOfTextAtSize((i ? sep : '') + n, fs), 0);
+            let x = PAGE.W - PAGE.MR - Math.min(wAll, room);
+            text(p, lead, x, op.y + 5, fs, F.r, MUTED);
+            x += F.r.widthOfTextAtSize(lead, fs);
+            gs.forEach((n, i) => {
+              if (i) { text(p, sep, x, op.y + 5, fs, F.r, MUTED); x += F.r.widthOfTextAtSize(sep, fs); }
+              x += linkText(p, n, x, op.y + 5, fs, F.r, { n: ix.guideStart[n] }, true);
+            });
+          }
+        }
         if (pg.kind === 'mi' && op.qid) {                          // back to the question
           const s = 'Back to question', w = F.r.widthOfTextAtSize(s, 9);
           linkText(p, s, PAGE.W - PAGE.MR - w, op.y + 5, 9, F.r, ix.qTop[op.qid], true);
@@ -366,10 +413,14 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     textRight(p, `Page ${pg.n}`, PAGE.W - PAGE.MR, PAGE.H - 34, 9.5, F.r, MUTED);
   }
   // ---- appendix guides (the teacher's own PDFs, added as they are) ----
+  // Each guide page gets a "Back to your questions" box in the blank space at the bottom.
   for (const a of booklet.appendices || []) {
     const src = await PDFDocument.load(info.appendixBytes[a.file]);
     const pages = await doc.copyPages(src, src.getPageIndices());
-    pages.forEach((pg) => doc.addPage(pg));
+    for (const pg of pages) {
+      doc.addPage(pg);
+      backBox(pg, ix.guideQs?.[a.name] || []);
+    }
   }
   // ---- links (every target page exists now) ----
   const pages = doc.getPages();
@@ -379,7 +430,7 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
     const yTo = l.to.y != null ? Y(l.to.y) + 6 : PAGE.H;
     const annot = doc.context.obj({
       Type: 'Annot', Subtype: 'Link', Border: [0, 0, 0],
-      Rect: [l.x, Y(l.top + l.h), l.x + l.w, Y(l.top)],
+      Rect: l.rect || [l.x, Y(l.top + l.h), l.x + l.w, Y(l.top)],
       Dest: [target.ref, PDFName.of('XYZ'), null, Math.min(PAGE.H, yTo), null],
     });
     l.page.node.addAnnot(doc.context.register(annot));
