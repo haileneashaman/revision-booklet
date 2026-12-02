@@ -1,7 +1,7 @@
 // Automated page-reference check (brief section 10.5): every footer reference must
 // land on the marking-instruction page that holds that question, and every contents
 // entry must point at the page where its section starts.
-import { PAGE, CH } from './layout.js';
+import { PAGE, CH, sectionQuestions } from './layout.js';
 
 export function checkLayout(layout, booklet) {
   const errors = [];
@@ -17,7 +17,7 @@ export function checkLayout(layout, booklet) {
     if (!mp || mp.kind !== 'mi' || !mp.ops.some((o) => o.t === 'heading' && o.text === want))
       errors.push(`Contents: marking instructions for "${want}" do not point at the right page.`);
 
-    for (const q of [...sec.mcq, ...sec.written]) {
+    for (const q of sectionQuestions(sec)) {
       const target = layout.index.miPage[q.id];
       const tp = byN.get(target);
       if (!tp || tp.kind !== 'mi' || !hasLabel(tp, q.id)) errors.push(`${q.id}: marking instructions are not on page ${target}.`);

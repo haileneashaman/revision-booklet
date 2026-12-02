@@ -219,6 +219,9 @@ export async function renderBooklet(layout, booklet, info, fonts, sources) {
       else if (op.t === 'heading') {
         text(p, fit(op.text, F.b, 15, CW), op.x, op.y + 2, 15, F.b);
         p.drawLine({ start: { x: op.x, y: Y(op.y + 23) }, end: { x: op.x + CW, y: Y(op.y + 23) }, thickness: 1, color: INK });
+      } else if (op.t === 'subheading') {
+        text(p, op.text, op.x, op.y + 3, 12.5, F.b);
+        p.drawLine({ start: { x: op.x, y: Y(op.y + 19) }, end: { x: op.x + CW, y: Y(op.y + 19) }, thickness: 0.6, color: RULE });
       } else if (op.t === 'label') text(p, op.text, op.x, op.y + 4, 11, F.b);
       else if (op.t === 'sublabel') text(p, op.text, op.x, op.y + 4, 10, F.b, MUTED);
       else if (op.t === 'note') text(p, fit(op.text, F.i, 9.5, CW), op.x + 8, op.y + 2, 9.5, F.i, MUTED);

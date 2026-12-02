@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { loadPack } from '../src/core/pack.js';
 import { readWorkbook, readPrelim } from '../src/core/workbooks.js';
 import { parseForms } from '../src/core/forms.js';
-import { prepareRun, planPupil, buildPdf, DEFAULT_SETTINGS } from '../src/core/booklet.js';
+import { prepareRun, planPupil, planManual, buildPdf, DEFAULT_SETTINGS } from '../src/core/booklet.js';
 import { layoutBooklet } from '../src/core/layout.js';
 import { checkLayout } from '../src/core/check.js';
 import { SourceCache } from '../src/core/render.js';
@@ -59,18 +59,54 @@ test('golden: question IDs for sets 1 and 2', opts, () => {
 
 test('golden: page references for golden pupils', opts, () => {
   const p = pupil('golden03');
-  const L = layoutBooklet(planPupil(run, p, DEFAULT_SETTINGS).booklet);
-  assert.deepEqual([L.index.sectionPage, L.index.miStart, L.index.miSectionPage], [[4, 10], 19, [19, 21]]);
-  assert.deepEqual(L.index.qPages['2026-S2-Q07'], [6]);
-  assert.equal(L.index.miPage['2026-S2-Q07'], 19);
-  assert.equal(L.index.miPage['2024-S2-Q04'], 23);
+  const L0 = layoutBooklet(planPupil(run, p, { ...DEFAULT_SETTINGS, skillsPerKA: 0 }).booklet);   // no skills in context
+  assert.deepEqual([L0.index.sectionPage, L0.index.miStart, L0.index.miSectionPage], [[4, 10], 19, [19, 21]]);
+  assert.deepEqual(L0.index.qPages['2026-S2-Q07'], [6]);
+  assert.equal(L0.index.miPage['2026-S2-Q07'], 19);
+  assert.equal(L0.index.miPage['2024-S2-Q04'], 23);
+  const L = layoutBooklet(planPupil(run, p, DEFAULT_SETTINGS).booklet);                             // 2 skills in context
+  assert.deepEqual([L.index.sectionPage, L.index.miStart, L.index.miSectionPage], [[4, 13], 25, [25, 28]]);
+  assert.equal(L.index.miPage['2024-S2-Q04'], 30);
+  assert.equal(L.total, 32);
+});
+
+test('skills in context: secondary key area, sets, once per booklet', opts, () => {
+  const sk = (plan) => plan.booklet.sections.map((s) => [s.ka, s.skills.map((q) => q.id)]);
+  const p = pupil('golden03');
+  assert.deepEqual(sk(planPupil(run, p, { ...DEFAULT_SETTINGS, set: 1 })),
+    [['MO2', ['2025-S1-Q12', '2018-S2-Q09']], ['CB4', ['2021-S1-Q05', '2026-S2-Q04']]]);
+  assert.deepEqual(sk(planPupil(run, p, { ...DEFAULT_SETTINGS, set: 2 })),
+    [['MO2', ['2024-S1-Q12']], ['CB4', ['2025-S1-Q05', '2018-S2-Q06']]]);
+  for (const pl of [planPupil(run, p, DEFAULT_SETTINGS), planPupil(run, p, { ...DEFAULT_SETTINGS, selectionMode: 'random' }, 'R-7K4Q')])
+    for (const s of pl.booklet.sections) for (const q of s.skills) { assert.equal(q.ka, 'SK'); assert.equal(q.ka2, s.ka); }
+  assert.ok(planPupil(run, p, { ...DEFAULT_SETTINGS, skillsPerKA: 0 }).booklet.sections.every((s) => !s.skills.length));
+  // golden02 has Skills as a target as well as MO2, MO6, MO4: no question twice, no "Similar to" pair
+  for (const set of [1, 2, 3]) {
+    const all = planPupil(run, pupil('golden02'), { ...DEFAULT_SETTINGS, set }).booklet.sections
+      .flatMap((s) => [...s.mcq, ...s.written, ...s.skills]);
+    assert.equal(new Set(all.map((q) => q.id)).size, all.length, `set ${set}: a question appears twice`);
+    for (const q of all) if (q.similarTo) assert.ok(!all.some((c) => c.id === q.similarTo), `set ${set}: ${q.id} and ${q.similarTo}`);
+    assert.ok(planPupil(run, pupil('golden02'), { ...DEFAULT_SETTINGS, set }).booklet.sections.find((s) => s.ka === 'SK').skills.length === 0);
+  }
+});
+
+test('manual skill types: every question carries a ticked tag; Forms mode ignores the setting', opts, () => {
+  const x = planManual(run.pack, ['MO1', 'MO2', 'MO6'], { ...DEFAULT_SETTINGS, skillTypes: ['X'] });
+  const qs = x.booklet.sections.flatMap((s) => [...s.mcq, ...s.written, ...s.skills]);
+  assert.ok(qs.length >= 3);
+  for (const q of qs) assert.ok(q.skills.includes('X'), q.id);
+  const cd = planManual(run.pack, ['SK', 'CB6', 'LE2'], { ...DEFAULT_SETTINGS, skillTypes: ['C', 'D'] });
+  for (const q of cd.booklet.sections.flatMap((s) => [...s.mcq, ...s.written, ...s.skills])) assert.ok(q.skills.some((t) => t === 'C' || t === 'D'), q.id);
+  assert.deepEqual(checkLayout(layoutBooklet(cd.booklet), cd.booklet), []);
+  const p = pupil('golden03');
+  assert.deepEqual(ids(planPupil(run, p, { ...DEFAULT_SETTINGS, skillTypes: ['X'] })), ids(planPupil(run, p, DEFAULT_SETTINGS)));
 });
 
 test('page-reference check passes for every class pupil, sets 1-6 and random, 5 and All key areas', opts, () => {
   const modes = [1, 2, 3, 4, 5, 6].map((set) => [{ set }, null]).concat([[{ selectionMode: 'random' }, 'R-7K4Q'], [{ selectionMode: 'random' }, 'R-0000']]);
-  for (const p of klass.pupils) for (const [m, code] of modes) for (const maxKAs of [5, 'all']) {
-    const plan = planPupil(run, p, { ...DEFAULT_SETTINGS, ...m, maxKAs }, code);
-    assert.deepEqual(checkLayout(layoutBooklet(plan.booklet), plan.booklet), [], `${p.email} ${JSON.stringify(m)} ${maxKAs}`);
+  for (const p of klass.pupils) for (const [m, code] of modes) for (const maxKAs of [5, 'all']) for (const skillsPerKA of [2, 4]) {
+    const plan = planPupil(run, p, { ...DEFAULT_SETTINGS, ...m, maxKAs, skillsPerKA }, code);
+    assert.deepEqual(checkLayout(layoutBooklet(plan.booklet), plan.booklet), [], `${p.email} ${JSON.stringify(m)} ${maxKAs} ${skillsPerKA}`);
   }
 });
 
@@ -147,5 +183,5 @@ test('renders a booklet PDF', opts, async () => {
   const plan = planPupil(run, pupil('golden03'), DEFAULT_SETTINGS);
   const { bytes, layout } = await buildPdf(run.pack.meta.display_name, plan, DEFAULT_SETTINGS, FONTS, new SourceCache(run.pack.paper));
   assert.ok(bytes.length > 100000);
-  assert.equal(layout.total, 24);
+  assert.equal(layout.total, 32);
 });

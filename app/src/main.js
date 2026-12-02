@@ -6,6 +6,7 @@ import { readWorkbook, readPrelim } from './core/workbooks.js';
 import { parseForms } from './core/forms.js';
 import { notAssessable } from './core/diagnose.js';
 import { prepareRun, planPupil, planManual, buildPdf, DEFAULT_SETTINGS } from './core/booklet.js';
+import { SKILL_TYPES } from './core/select.js';
 import { newCode, parseCode, coverage } from './core/select.js';
 import { renderSummary } from './core/summary.js';
 import { parseDate, parseHolidays } from './core/plan.js';
@@ -230,7 +231,7 @@ function summaryData() {
     issues: { duplicates: S.forms.duplicates, unmatchedColumns: S.forms.unmatchedColumns, unmatchedRows: S.forms.unmatchedRows, warnings: S.forms.warnings },
     missingAppendices: missingGuides(S.plans),
     coverage: S.pack.meta.key_areas.map((k) => ({ code: k.code, name: k.name,
-      ...coverage(S.pack.bank, k.code, S.pack.current, S.run.seen, S.settings.mcqPerKA, S.settings.writtenPerKA, S.settings.extraER !== false) })),
+      ...coverage(S.pack.bank, k.code, S.pack.current, S.run.seen, S.settings.mcqPerKA, S.settings.writtenPerKA, S.settings.extraER !== false, S.settings.skillsPerKA) })),
   };
 }
 
@@ -375,6 +376,11 @@ function stepSettings() {
     <div class="grid3">${pupilOnly}
       <label class="field">Multiple-choice questions per key area <input type="number" min="0" max="30" value="${esc(s.mcqPerKA)}" data-set="mcqPerKA"></label>
       <label class="field">Written questions per key area <input type="number" min="0" max="20" value="${esc(s.writtenPerKA)}" data-set="writtenPerKA"></label>
+      <label class="field">Skills in context questions per key area <input type="number" min="0" max="20" value="${esc(s.skillsPerKA ?? 2)}" data-set="skillsPerKA">
+        <span class="muted small">Skills questions set in the context of that key area, any skill type.</span></label>
+      ${manual ? `<div class="field">Skill types (optional)
+        ${SKILL_TYPES.map(([c, n]) => `<label class="check"><input type="checkbox" data-set="skillType" value="${c}" ${(s.skillTypes || []).includes(c) ? 'checked' : ''}> ${esc(n)}</label>`).join('')}
+        <span class="muted small">Tick to keep only questions that test these skills, in every section. Leave all unticked for no filter.</span></div>` : ''}
       <div class="field">Selection
         <label class="radio"><input type="radio" name="mode" data-set="mode" value="sets" ${s.selectionMode !== 'random' ? 'checked' : ''}> Sets</label>
         <label class="radio"><input type="radio" name="mode" data-set="mode" value="random" ${s.selectionMode === 'random' ? 'checked' : ''}> Random selection</label></div>
@@ -401,20 +407,22 @@ function stepSettings() {
 
 function coverageView(plans, seen, countLabel = 'Pupils targeting') {
   const s = S.settings;
+  const types = S.mode === 'manual' ? s.skillTypes : null;
+  const nSk = s.skillsPerKA ?? 0;
   const targeted = new Map();
   for (const p of plans) for (const sec of p.booklet.sections) targeted.set(sec.ka, (targeted.get(sec.ka) || 0) + 1);
   let short = 0;
   const rows = S.pack.meta.key_areas.map((k) => {
-    const c = coverage(S.pack.bank, k.code, S.pack.current, seen, s.mcqPerKA, s.writtenPerKA, s.extraER !== false);
+    const c = coverage(S.pack.bank, k.code, S.pack.current, seen, s.mcqPerKA, s.writtenPerKA, s.extraER !== false, nSk, types);
     const n = targeted.get(k.code) || 0;
     const warn = n && s.selectionMode !== 'random' && c.sets < s.set;
     if (warn) short++;
     return `<tr${n ? '' : ' class="muted"'}><td>${esc(k.code)}</td><td>${esc(k.name)}</td><td>${c.mcq}</td><td>${c.written}</td><td>${c.er}</td>
-      <td>${c.sets}</td><td>${n ? (countLabel === 'In booklet' ? 'Yes' : n) : ''}</td><td>${warn ? `<span class="warn">Set ${s.set} will be short or empty</span>` : ''}</td></tr>`;
+      <td>${c.sets}</td><td>${c.skills}</td><td>${nSk ? c.skillSets : ''}</td><td>${n ? (countLabel === 'In booklet' ? 'Yes' : n) : ''}</td><td>${warn ? `<span class="warn">Set ${s.set} will be short or empty</span>` : ''}</td></tr>`;
   }).join('');
   return `<details class="coverage" ${short ? 'open' : ''}><summary>Question pool coverage${short ? ` <span class="warn">(${short} key area${short === 1 ? '' : 's'} short for set ${s.set})</span>` : ''}</summary>
-    <p class="muted small">Full sets = how many sets of ${s.mcqPerKA} multiple-choice and ${s.writtenPerKA} written questions the pool allows. Extended-response questions (ER) are extra and do not count towards full sets.</p>
-    <div class="tablewrap"><table><thead><tr><th>Code</th><th>Key area</th><th>MCQs</th><th>Written</th><th>ER</th><th>Full sets</th><th>${countLabel}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+    <p class="muted small">Full sets = how many sets of ${s.mcqPerKA} multiple-choice and ${s.writtenPerKA} written questions the pool allows. Extended-response questions (ER) are extra and do not count towards full sets. Skills in context have their own count: skills questions whose secondary key area is this one${nSk ? `, and how many sets of ${nSk} that allows` : ''}.${types && types.length ? ' Counts include only the ticked skill types.' : ''}</p>
+    <div class="tablewrap"><table><thead><tr><th>Code</th><th>Key area</th><th>MCQs</th><th>Written</th><th>ER</th><th>Full sets</th><th>Skills in context</th><th>Skills sets</th><th>${countLabel}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
 }
 
 function planNotes(plans) {
@@ -440,14 +448,14 @@ function stepManualPreview() {
   const p = S.manualPlan;
   if (!p) return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2><p class="muted">Tick at least one key area.</p></section>`;
   const rows = p.booklet.sections.map((sec, i) => `<tr><td>${i + 1}</td><td><span class="ka">${esc(sec.ka)}</span> ${esc(sec.name)}</td>
-    <td>${sec.mcq.length}</td><td>${sec.written.length}${sec.extraER ? ' (incl. 1 ER)' : ''}</td>
+    <td>${sec.mcq.length}</td><td>${sec.written.length}${sec.extraER ? ' (incl. 1 ER)' : ''}</td><td>${sec.skills.length}${sec.shortSkills && !sec.empty ? ' <span class="muted small">(pool short)</span>' : ''}</td>
     <td>${sec.empty ? '<span class="warn">No questions left</span>' : sec.shortMcq || sec.shortWritten ? '<span class="warn">Pool short</span>' : ''}</td></tr>`).join('');
   return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2>
     <div class="row"><button data-act="genmanual" ${S.busy ? 'disabled' : ''}>Download booklet</button>
     <span class="muted small">${esc(p.code ? `Random selection ${p.code}` : `Set ${S.settings.set}`)}. The title page has a blank "Name:" line for pupils.</span></div>
     ${planNotes([p])}
     ${coverageView([p], new Set(), 'In booklet')}
-    <div class="tablewrap"><table><thead><tr><th>Section</th><th>Key area</th><th>MCQs</th><th>Written</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+    <div class="tablewrap"><table><thead><tr><th>Section</th><th>Key area</th><th>MCQs</th><th>Written</th><th>Skills in context</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 async function generateManual() {
@@ -468,7 +476,7 @@ function stepPreview() {
     const secs = p.booklet.sections;
     const short = secs.filter((s) => s.shortMcq || s.shortWritten).map((s) => s.ka);
     const targets = secs.map((s) => `<span class="ka" title="${esc(kaName(s.ka))}">${esc(s.ka)}</span>`).join(' ');
-    const counts = secs.map((s) => `${s.mcq.length}+${s.written.length}`).join(', ');
+    const counts = secs.map((s) => `${s.mcq.length}+${s.written.length}${s.skills.length ? `+${s.skills.length}` : ''}`).join(', ');
     const guides = (p.guides || []).filter((g) => g.file).map((g) => g.title.replace(' guide', ''));
     const notes = [p.diagnosis.extension ? '<span class="tag">Extension</span>' : '',
       guides.length ? `<span class="muted" title="Skills guides added at the back">Guides: ${esc(guides.join(', '))}</span>` : '',
@@ -481,7 +489,7 @@ function stepPreview() {
   }).join('');
   return `<section class="card"><h2><span class="num">5</span> Preview and generate</h2>
     ${classView()}
-    <p class="muted small">Questions are shown as multiple-choice + written per key area, in booklet order.</p>
+    <p class="muted small">Questions are shown as multiple-choice + written (+ skills in context) per key area, in booklet order. Some key areas have few or no skills in context questions; booklets print what is available.</p>
     ${planNotes(S.plans)}
     ${coverageView(S.plans, S.run.seen)}
     <div class="tablewrap"><table><thead><tr><th>Pupil</th><th>Target key areas</th><th>Questions</th><th>Set / code</th><th>Notes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -521,6 +529,12 @@ app.addEventListener('change', (ev) => {
   else if (set === 'threshold') onSetting('threshold', num(t.value, 1, 100, 35) / 100);
   else if (set === 'mcqPerKA') onSetting('mcqPerKA', num(t.value, 0, 30, 5));
   else if (set === 'writtenPerKA') onSetting('writtenPerKA', num(t.value, 0, 20, 3));
+  else if (set === 'skillsPerKA') onSetting('skillsPerKA', num(t.value, 0, 20, 2));
+  else if (set === 'skillType') {
+    const tags = new Set(Array.isArray(S.settings.skillTypes) ? S.settings.skillTypes : []);
+    if (t.checked) tags.add(t.value); else tags.delete(t.value);
+    onSetting('skillTypes', SKILL_TYPES.map(([c]) => c).filter((c) => tags.has(c)));
+  }
   else if (set === 'set') onSetting('set', num(t.value, 1, 20, 1));
   else if (set === 'mode') onSetting('selectionMode', t.value === 'random' ? 'random' : 'sets');
   else if (set === 'extraER') onSetting('extraER', t.checked);

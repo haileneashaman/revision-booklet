@@ -6,7 +6,11 @@ export const PAGE = { W: 595.28, H: 841.89, ML: 36, MR: 36, MT: 40, MB: 56 };
 export const CW = PAGE.W - PAGE.ML - PAGE.MR;
 export const CH = PAGE.H - PAGE.MT - PAGE.MB;
 
-const H = { heading: 30, label: 20, note: 16, regionGap: 4, itemGap: 12, row: 18, empty: 24 };
+const H = { heading: 30, sub: 26, label: 20, note: 16, regionGap: 4, itemGap: 12, row: 18, empty: 24 };
+export const SKILLS_HEADING = 'Skills in context';
+
+/** Every question in a section, in print order. */
+export const sectionQuestions = (sec) => [...sec.mcq, ...sec.written, ...(sec.skills || [])];
 
 export function questionLabel(q) {
   const paper = q.sheet === 'Specimen' ? 'Specimen paper' : q.sheet;
@@ -127,11 +131,17 @@ export function layoutBooklet(booklet) {
       qp.place([{ t: 'empty', text: 'No further past paper questions for this key area.', h: H.empty }]);
       return;
     }
-    for (const q of [...sec.mcq, ...sec.written]) {
+    const place = (q) => {
       const stem = q.crop.stem ? regionOps(q.crop.stem) : [];
       const parts = [...stem, ...regionOps(q.crop.question)];
-      index.qPages[q.id] = qp.placeItem(chunks(questionLabel(q), parts, [], q.id, headingPending.length ? H.heading : 0), headingPending);
+      const reserve = headingPending.reduce((a, o) => a + o.h, 0);
+      index.qPages[q.id] = qp.placeItem(chunks(questionLabel(q), parts, [], q.id, reserve), headingPending);
       headingPending = [];
+    };
+    [...sec.mcq, ...sec.written].forEach(place);
+    if ((sec.skills || []).length) {
+      headingPending.push({ t: 'subheading', text: SKILLS_HEADING, h: H.sub });
+      sec.skills.forEach(place);
     }
   });
 
@@ -147,30 +157,39 @@ export function layoutBooklet(booklet) {
       return;
     }
     let keep = [heading];
-    if (sec.mcq.length) {
-      const rows = sec.mcq.map((q) => ({ label: questionLabel(q), answer: q.mcqAnswer || '?', id: q.id }));
+    const reserve = () => keep.reduce((a, o) => a + o.h, 0);
+    const placed = (p) => { if (keep.some((o) => o.t === 'heading')) index.miSectionPage.push(p); keep = []; };
+    const mcqTable = (qs) => {
+      const rows = qs.map((q) => ({ label: questionLabel(q), answer: q.mcqAnswer || '?', id: q.id }));
       const table = { t: 'answers', rows, h: H.row * (rows.length + 1) + 6 };
       const p = mp.placeItem([[{ t: 'sublabel', text: 'Multiple choice answers', h: H.label }, table]], keep);
-      index.miSectionPage.push(p[0]);
-      for (const q of sec.mcq) index.miPage[q.id] = p[0];
-      keep = [];
-    }
-    sec.written.forEach((q) => {
+      for (const q of qs) index.miPage[q.id] = p[0];
+      placed(p[0]);
+    };
+    const writtenMI = (q) => {
       const extra = [];
       if (q.crop.omit_notes && q.crop.omit_notes.length) {
         const used = q.marksUsed ?? q.marks;
         extra.push({ t: 'note', text: `${q.crop.omit_notes.join(' ')} This question is worth ${used} mark${used === 1 ? '' : 's'} here.`, h: H.note });
       }
-      const p = mp.placeItem(chunks(questionLabel(q), regionOps(q.crop.mi || []), extra, q.id, keep.length ? H.heading : 0), keep);
-      if (keep.length) index.miSectionPage.push(p[0]);
-      keep = [];
+      const p = mp.placeItem(chunks(questionLabel(q), regionOps(q.crop.mi || []), extra, q.id, reserve()), keep);
       index.miPage[q.id] = p[0];
-    });
+      placed(p[0]);
+    };
+    if (sec.mcq.length) mcqTable(sec.mcq);
+    sec.written.forEach(writtenMI);
+    const sk = sec.skills || [];
+    if (sk.length) {
+      keep.push({ t: 'subheading', text: SKILLS_HEADING, h: H.sub });
+      const skm = sk.filter((q) => q.type === 'MCQ');
+      if (skm.length) mcqTable(skm);
+      sk.filter((q) => q.type !== 'MCQ').forEach(writtenMI);
+    }
   });
 
   // footer references: every MI page needed by the questions on a question page
   for (const sec of booklet.sections) {
-    for (const q of [...sec.mcq, ...sec.written]) {
+    for (const q of sectionQuestions(sec)) {
       for (const n of index.qPages[q.id]) qp.pages.find((p) => p.n === n).refs.add(index.miPage[q.id]);
     }
   }

@@ -132,7 +132,11 @@ test('Coverage: full sets allowed by the pool', () => {
   const bank = [...[1, 2, 3, 4, 5, 6, 7].map((n) => bankQ('2026', 1, n)),
     ...[1, 2, 3, 4, 5].map((n) => bankQ('2026', 2, n, { skills: n === 5 ? ['X'] : ['K'] }))];
   const c = coverage(bank, 'CB1', new Set(['2026']), new Set(), 3, 2);
-  assert.deepEqual(c, { mcq: 7, written: 5, er: 1, sets: 2 });
+  assert.deepEqual(c, { mcq: 7, written: 5, er: 1, sets: 2, skills: 0, skillSets: 0 });
+  const sk = [1, 2, 3].map((n) => bankQ('2025', 1, n, { ka: 'SK', ka2: 'CB1', skills: ['C'] }));
+  const c2 = coverage([...bank, ...sk, bankQ('2025', 1, 9, { ka: 'SK', ka2: 'CB2' })], 'CB1', new Set(['2026', '2025']), new Set(), 3, 2, true, 2);
+  assert.deepEqual([c2.mcq, c2.skills, c2.skillSets], [7, 3, 1], 'skills in context counted separately');
+  assert.equal(coverage([...bank, ...sk], 'CB1', new Set(['2026', '2025']), new Set(), 3, 2, true, 2, ['X']).skills, 0, 'manual skill filter');
 });
 
 test('Summary: class ranking and heatmap bands', () => {

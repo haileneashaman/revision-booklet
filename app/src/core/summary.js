@@ -155,7 +155,8 @@ export async function renderSummary(data, fonts) {
   para(`${data.prelimName ? `${data.prelimName}. ` : ''}${data.plans.length} pupils. Generated ${date}.`, 11);
   para(`Booklets: ${mode}. Target when at least ${Math.round(s.threshold * 100)}% of marks are lost (and at least 1 mark); ` +
     `${s.prioritise ? 'prioritised by marks lost × exam weight' : 'in course order'}; up to ${s.maxKAs === 'all' ? 'all eligible' : s.maxKAs} key areas; ` +
-    `${s.mcqPerKA} multiple-choice and ${s.writtenPerKA} written questions per key area${s.extraER !== false ? ', plus one extended response where available' : ''}.`, 10, F.r, MUTED);
+    `${s.mcqPerKA} multiple-choice and ${s.writtenPerKA} written questions per key area${s.extraER !== false ? ', plus one extended response where available' : ''}` +
+    `${s.skillsPerKA ? `, plus up to ${s.skillsPerKA} skills in context` : ''}.`, 10, F.r, MUTED);
   if (data.notAssessable.length) para(`Not assessed by this prelim: ${data.notAssessable.map((c) => `${c} ${ka.get(c) || ''}`).join(', ')}.`, 10, F.r, MUTED);
   y += 8;
   heading('Whole-class revision priorities');
@@ -221,7 +222,7 @@ export async function renderSummary(data, fonts) {
   table([{ t: 'Pupil', w: 150 }, { t: 'Booklet', w: 90 }, { t: 'Target key areas, in booklet order', w: 360 }, { t: 'Questions', w: 70, align: 'right' }, { t: 'Missing answers', w: 100, align: 'right' }],
     data.plans.map((p) => {
       const secs = p.booklet.sections;
-      const q = secs.reduce((a, sec) => a + sec.mcq.length + sec.written.length, 0);
+      const q = secs.reduce((a, sec) => a + sec.mcq.length + sec.written.length + (sec.skills || []).length, 0);
       const label = (p.code || `Set ${s.set}`) + (p.diagnosis.extension ? ', Extension' : '');
       return [p.pupil.name, label, secs.map((sec) => sec.ka).join(', ') || 'none', String(q), String(p.pupil.missing.length || '')];
     }));
@@ -261,9 +262,9 @@ export async function renderSummary(data, fonts) {
     }
     y += 6;
   } else para('Every booklet had its full number of questions.', 10, F.r, MUTED);
-  table([{ t: 'Code', w: 50 }, { t: 'Key area', w: 300 }, { t: 'MCQs', w: 70, align: 'right' }, { t: 'Written', w: 70, align: 'right' },
-    { t: 'Extended response', w: 110, align: 'right' }, { t: 'Full sets', w: 80, align: 'right' }],
-  data.coverage.filter((c) => used.has(c.code)).map((c) => [c.code, c.name, String(c.mcq), String(c.written), String(c.er), String(c.sets)]));
+  table([{ t: 'Code', w: 50 }, { t: 'Key area', w: 210 }, { t: 'MCQs', w: 60, align: 'right' }, { t: 'Written', w: 60, align: 'right' },
+    { t: 'Extended response', w: 110, align: 'right' }, { t: 'Full sets', w: 70, align: 'right' }, { t: 'Skills in context', w: 120, align: 'right' }],
+  data.coverage.filter((c) => used.has(c.code)).map((c) => [c.code, c.name, String(c.mcq), String(c.written), String(c.er), String(c.sets), String(c.skills ?? 0)]));
 
   // ---- footers ----
   const pages = doc.getPages();

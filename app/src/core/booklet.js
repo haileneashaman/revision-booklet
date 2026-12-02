@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS = {
   maxKAs: 5,
   mcqPerKA: 5,
   writtenPerKA: 3,
+  skillsPerKA: 2,               // skills in context: SK questions whose secondary key area is this one
+  skillTypes: [],               // Manual mode only: skill tags to keep (empty = no filter)
   set: 1,
   selectionMode: 'sets',        // 'sets' | 'random'
   randomCode: '',               // a typed code to regenerate a random booklet
@@ -66,7 +68,7 @@ export function planManual(pack, kaCodes, settings, code = null, title = '', tod
   const chosen = new Set(kaCodes);
   const targets = pack.meta.key_areas.map((k) => k.code).filter((c) => chosen.has(c));
   const kaName = new Map(pack.meta.key_areas.map((k) => [k.code, k.name]));
-  const sel = selectBooklet(pack.bank, targets, pack.current, new Set(), settings, code);
+  const sel = selectBooklet(pack.bank, targets, pack.current, new Set(), settings, code, settings.skillTypes);
   const sections = sel.map((s) => ({ ...s, name: kaName.get(s.ka) || s.ka }));
   return {
     studyPlan: studyPlanFor(sections, null, settings, today), guides: [],

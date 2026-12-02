@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { buildPdf } from './booklet.js';
 import { SourceCache } from './render.js';
 import { renderSummary } from './summary.js';
+import { sectionQuestions } from './layout.js';
 
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim() || 'Pupil';
 
@@ -20,7 +21,7 @@ export function bookletNames(plans, set) {
 /** Paper files needed by a set of plans. */
 export function papersNeeded(plans) {
   const files = new Set();
-  for (const p of plans) for (const s of p.booklet.sections) for (const q of [...s.mcq, ...s.written])
+  for (const p of plans) for (const s of p.booklet.sections) for (const q of sectionQuestions(s))
     for (const r of [...(q.crop.stem || []), ...q.crop.question, ...(q.crop.mi || [])]) if (r.file) files.add(r.file);
   return [...files];
 }

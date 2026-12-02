@@ -13,7 +13,24 @@ function paperRank(sheet, current) {
  * or the source of a prelim question the pupil has already seen) in the same order.
  */
 export function poolOrder(bank, ka, current, seenIds) {
-  const qs = bank.filter((q) => q.ka === ka);
+  return orderBy(bank, (q) => q.ka === ka, current, seenIds);
+}
+
+/** Skills in context (decided 02/12/2026): SK questions whose secondary key area is ka, any skill type. */
+export const inContext = (ka) => (q) => ka !== 'SK' && q.ka === 'SK' && q.ka2 === ka;
+
+/** Skill types offered in the Manual-mode selector (Knowledge is deliberately left out). */
+export const SKILL_TYPES = [['C', 'Calculation'], ['D', 'Data interpretation'], ['G', 'Graph/table construction'],
+  ['E', 'Experimental design/evaluation'], ['X', 'Extended response']];
+
+/** Manual mode skill filter: a question qualifies when it carries any ticked tag. No tags = no filter. */
+export const skillFilter = (tags) => {
+  const set = new Set(tags || []);
+  return set.size ? (q) => (q.skills || []).some((t) => set.has(t)) : () => true;
+};
+
+function orderBy(bank, want, current, seenIds) {
+  const qs = bank.filter(want);
   const key = (q) => [paperRank(q.sheet, current), q.section, q.number];
   const cmp = (a, b) => {
     const x = key(a), y = key(b);
@@ -133,33 +150,72 @@ export function selectRandom(groups, code, ka, nMcq, nWritten, extraER = true) {
   return finish(block(left, nMcq, nWritten, extraER), nMcq, nWritten);
 }
 
+// ---- skills in context ----
+
+const byType = (qs) => [...qs.filter((q) => q.type === 'MCQ'), ...qs.filter((q) => q.type !== 'MCQ')];
+
+/** Sets: the n-th block of the ordered skills list (MCQs print before written). */
+export function selectSkillsSet(pool, n, setNumber) {
+  const left = [...pool];
+  let got = [];
+  for (let s = 1; s <= setNumber; s++) got = take(left, n, []);
+  return byType(got);
+}
+
+export function selectSkillsRandom(g, code, ka, n) {
+  const rand = seeded(hashString(`${code}|${ka}|skills`));
+  return byType(take([...shuffle(g.normal, rand), ...shuffle(g.pushed, rand)], n, []));
+}
+
 // ---- booklet ----
 
-function groups(bank, ka, current, seenIds) {
-  const pool = poolOrder(bank, ka, current, seenIds);
+function groups(bank, want, current, seenIds) {
+  const pool = orderBy(bank, want, current, seenIds);
   const pushed = (q) => q.outOfCourse || seenIds.has(q.id);
   return { pool, normal: pool.filter((q) => !pushed(q)), pushed: pool.filter(pushed) };
 }
 
 /**
  * Questions for every target key area in one booklet.
- * settings: {mcqPerKA, writtenPerKA, set, selectionMode: 'sets' | 'random', extraER}; code for random mode.
+ * settings: {mcqPerKA, writtenPerKA, skillsPerKA, set, selectionMode: 'sets' | 'random', extraER}; code for random mode.
+ * skills: tags for the Manual-mode filter (empty or null = no filter).
+ * Each question appears once per booklet: content key areas are worked out first, then the Skills (SK)
+ * section skips any skills question already used in context or whose "Similar to" partner is used.
  */
-export function selectBooklet(bank, targets, current, seenIds, settings, code = null) {
+export function selectBooklet(bank, targets, current, seenIds, settings, code = null, skills = null) {
   const extra = settings.extraER !== false;
-  return targets.map((ka) => {
-    const g = groups(bank, ka, current, seenIds);
-    const sel = settings.selectionMode === 'random'
+  const ok = skillFilter(skills);
+  const nSkills = Math.max(0, settings.skillsPerKA ?? 0);
+  const random = settings.selectionMode === 'random';
+  const used = [];
+  const free = (q) => !used.some((c) => c.id === q.id) && !partners(q, used);
+  const one = (ka) => {
+    const g = groups(bank, (q) => q.ka === ka && ok(q) && (ka !== 'SK' || free(q)), current, seenIds);
+    const sel = random
       ? selectRandom(g, code, ka, settings.mcqPerKA, settings.writtenPerKA, extra)
       : selectSet(g.pool.filter((q) => q.type === 'MCQ'), g.pool.filter((q) => q.type === 'Written'),
         settings.mcqPerKA, settings.writtenPerKA, settings.set, extra);
-    return { ka, ...sel, empty: !sel.mcq.length && !sel.written.length };
-  });
+    let sk = [];
+    if (nSkills && ka !== 'SK') {
+      const gs = groups(bank, (q) => inContext(ka)(q) && ok(q) && free(q), current, seenIds);
+      sk = random ? selectSkillsRandom(gs, code, ka, nSkills) : selectSkillsSet(gs.pool, nSkills, settings.set);
+    }
+    used.push(...sel.mcq, ...sel.written, ...sk);
+    return { ka, ...sel, skills: sk, shortSkills: sk.length < nSkills,
+      empty: !sel.mcq.length && !sel.written.length && !sk.length };
+  };
+  const out = new Map();
+  for (const ka of targets) if (ka !== 'SK') out.set(ka, one(ka));
+  if (targets.includes('SK')) out.set('SK', one('SK'));
+  return targets.map((ka) => out.get(ka));
 }
 
-/** Coverage for one key area: pool sizes and how many full sets (both quotas met) it allows. */
-export function coverage(bank, ka, current, seenIds, nMcq, nWritten, extraER = true) {
-  const pool = poolOrder(bank, ka, current, seenIds);
+/** Coverage for one key area: pool sizes, full sets (MCQ and written quotas met), and the skills in context pool with its own full sets. */
+export function coverage(bank, ka, current, seenIds, nMcq, nWritten, extraER = true, nSkills = 0, skills = null) {
+  const ok = skillFilter(skills);
+  const pool = orderBy(bank, (q) => q.ka === ka && ok(q), current, seenIds);
+  const sk = bank.filter((q) => inContext(ka)(q) && ok(q)).length;
+  const skillSets = nSkills > 0 ? Math.min(99, Math.floor(sk / nSkills)) : 0;
   const left = { mcq: pool.filter((q) => q.type === 'MCQ'), written: pool.filter((q) => q.type === 'Written') };
   const counts = { mcq: left.mcq.length, written: left.written.length, er: left.written.filter(isER).length };
   let sets = 0;
@@ -170,5 +226,5 @@ export function coverage(bank, ka, current, seenIds, nMcq, nWritten, extraER = t
       sets++;
     }
   }
-  return { ...counts, sets };
+  return { ...counts, sets, skills: sk, skillSets };
 }
